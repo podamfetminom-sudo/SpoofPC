@@ -15,6 +15,9 @@
 
 #define DISKFLT_TAG "[SpoofPC:DiskFlt] "
 
+#define SPOOF_BUILD_DATE "2026-12-07"
+#define SPOOF_BUILD_TIME "00:00"
+
 // IOCTL канала управления. Код держим рядом с обработчиком: общий заголовок
 // появится вместе с юзермод-клиентом.
 #define IOCTL_DISKFLT_QUERY_STATS \
@@ -144,6 +147,8 @@ static NTSTATUS DiskFltCreateControlDevice(
 // Точка входа
 // ---------------------------------------------------------------------------
 
+DRIVER_INITIALIZE DriverEntry;
+
 #ifdef ALLOC_PRAGMA
 #pragma alloc_text(INIT, DriverEntry)
 #endif
@@ -157,7 +162,7 @@ NTSTATUS DriverEntry(
     NTSTATUS status;
 
     DbgPrint(DISKFLT_TAG "DriverEntry: KMDF-фильтр DiskDrive, сборка %s %s\n",
-             __DATE__, __TIME__);
+             SPOOF_BUILD_DATE, SPOOF_BUILD_TIME);
 
     WDF_DRIVER_CONFIG_INIT(&config, DiskFltEvtDeviceAdd);
 

@@ -78,7 +78,7 @@ BOOL SpoofVerifyFile(const wchar_t *Path, wchar_t *Reason, size_t ReasonChars)
 
     ZeroMemory(&trustData, sizeof(trustData));
     trustData.cbStruct = sizeof(trustData);
-    trustData.policyCallbackData = NULL;
+    trustData.pPolicyCallbackData = NULL;
     trustData.pSignatureSettings = NULL;
     trustData.dwUIChoice = WTD_UI_NONE;
     trustData.fdwRevocationChecks = WTD_REVOKE_NONE;
