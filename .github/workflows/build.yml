@@ -63,7 +63,9 @@ jobs:
         shell: pwsh
         run: |
           if (Test-Path build.log) {
-            Select-String -Path build.log -Pattern 'error|MSB|SIGNTASK' | Select-Object -Last 80 | ForEach-Object { $_.Line } | Out-File -FilePath build-error.txt -Encoding utf8
+            $lines = Get-Content build.log
+            $idx = ($lines | Select-String -Pattern 'ApiValidator' | Select-Object -Last 1).LineNumber
+            if ($idx) { $start = [Math]::Max(0, $idx-20); $end = [Math]::Min($lines.Count-1, $idx+60); $lines[$start..$end] | Out-File -FilePath build-error.txt -Encoding utf8 } else { $lines | Select-Object -Last 60 | Out-File -FilePath build-error.txt -Encoding utf8 }
           } else {
             "no build.log" | Out-File -FilePath build-error.txt -Encoding utf8
           }
