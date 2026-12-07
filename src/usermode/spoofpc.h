@@ -81,3 +81,6 @@ BOOL SpoofQueryServiceState(wchar_t *State, size_t StateChars);
 BOOL SpoofCommandInstall(const wchar_t *ExeDir);
 BOOL SpoofCommandUninstall(const wchar_t *ExeDir);
 BOOL SpoofCommandStatus(const wchar_t *ExeDir);
+
+#define SPOOFPC_EVENT_BATCH 32
+BOOL SpoofEventsPrint(void);
