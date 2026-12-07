@@ -19,9 +19,6 @@ VOID SpoofEventPublish(ULONG Source, ULONG IoControlCode, ULONG DeviceNumber)
 {
     KIRQL irql;
     SPOOF_EVENT *event;
-    PCHAR image;
-    ULONG imageLength;
-    ULONG i;
 
     KeAcquireSpinLock(&SpoofEventLock, &irql);
     if (SpoofNextSequence >= SPOOF_RING_CAPACITY) {
@@ -36,22 +33,10 @@ VOID SpoofEventPublish(ULONG Source, ULONG IoControlCode, ULONG DeviceNumber)
     event->IoControlCode = IoControlCode;
     event->DeviceNumber = DeviceNumber;
     event->Source = (UCHAR)Source;
-    event->RequestorKnown = 0;
-    event->Status = STATUS_PENDING;
+    event->Status = (LONG)STATUS_PENDING;
     event->Information = 0;
     event->Action = SpoofActionObserved;
-    image = (PCHAR)PsGetProcessImageFileName(PsGetCurrentProcess());
-    if (image != NULL) {
-        imageLength = 0;
-        while (image[imageLength] != '\0' && imageLength < SPOOF_IMAGE_MAX - 1) {
-            imageLength++;
-        }
-        for (i = 0; i < imageLength; i++) {
-            event->Image[i] = (WCHAR)(UCHAR)image[i];
-        }
-        event->Image[i] = L'\0';
-        event->ImageChars = (UCHAR)imageLength;
-    }
+    event->RequestorKnown = 0;
     KeReleaseSpinLock(&SpoofEventLock, irql);
 }
 
