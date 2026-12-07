@@ -174,13 +174,18 @@ try {
 
 } catch {
   $_ | Out-File -FilePath sign.txt
-  git config user.name "build-bot"
-  git config user.email "build-bot@example.com"
-  git add sign.txt
-  git commit -m "sign step error" 2>$null
-  git push origin HEAD:main 2>$null
   throw
 }
+      - name: Publish sign.txt on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          git config user.name "build-bot"
+          git config user.email "build-bot@example.com"
+          git add sign.txt
+          git commit -m "sign error log" 2>$null
+          git push origin HEAD:main 2>$null
+
       - name: Smoke test CLI
         shell: pwsh
         run: |
