@@ -1,0 +1,23 @@
+# Сборка Visual Studio / WDK
+bin/
+obj/
+out/
+.vs/
+*.user
+*.aps
+*.obj
+*.pdb
+*.ipdb
+*.iobj
+*.ilk
+*.exp
+*.lib
+*.res
+*.sys
+*.cat
+*.cer
+
+# Логи и временные файлы
+*.log
+*.tmp
+*.bak
