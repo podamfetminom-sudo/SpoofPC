@@ -119,11 +119,40 @@ jobs:
           Import-Certificate -FilePath "$stage\SpoofCore.cer" `
             -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
 
-          $signtool = Get-ChildItem "$env:ProgramFiles(x86)\Windows Kits\10\bin" `
-            -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -like '*\x64\signtool.exe' } |
-            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-          if (-not $signtool) { throw "signtool not found in Windows SDK" }
+          $signtool = $null
+          $probed = @()
+
+          # 1: PATH
+          $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
+          if ($cmd) { $signtool = $cmd.Source }
+
+          # 2: Windows SDK
+          if (-not $signtool) {
+            $probed += "$env:ProgramFiles(x86)\Windows Kits\10\bin"
+            $signtool = Get-ChildItem "$env:ProgramFiles(x86)\Windows Kits\10\bin" `
+                          -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+                        Where-Object { $_.FullName -like '*\x64\signtool.exe' } |
+                        Sort-Object FullName -Descending |
+                        Select-Object -First 1 -ExpandProperty FullName
+          }
+
+          # 3: WDK из NuGet-пакетов
+          if (-not $signtool) {
+            $probed += "$PWD\build\packages"
+            $signtool = Get-ChildItem build\packages -Recurse -Filter signtool.exe `
+                          -ErrorAction SilentlyContinue |
+                        Where-Object { $_.FullName -like '*\x64\signtool.exe' } |
+                        Sort-Object FullName -Descending |
+                        Select-Object -First 1 -ExpandProperty FullName
+          }
+
+          if (-not $signtool) {
+            throw "signtool not found. Probed: $($probed -join '; ')"
+          }
+          Write-Host "signtool: $signtool"
+
+          Get-ChildItem build\packages -Recurse -Filter signtool.exe |
+            Select-Object -First 10 -ExpandProperty FullName
 
           $files = @("$stage\SpoofCore.sys", "$stage\SpoofCore.cat", "$stage\SpoofPC.exe")
           & $signtool sign /fd SHA256 /f $pfx /p $password `
