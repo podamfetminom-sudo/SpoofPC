@@ -10,11 +10,18 @@ static ULONG SpoofDropped;
 static ULONG SpoofOverrides;
 static ULONG SpoofObservers;
 
+VOID SpoofEventInitialize(VOID)
+{
+    KeInitializeSpinLock(&SpoofEventLock);
+}
+
 VOID SpoofEventPublish(ULONG Source, ULONG IoControlCode, ULONG DeviceNumber)
 {
     KIRQL irql;
     SPOOF_EVENT *event;
     PCHAR image;
+    ULONG imageLength;
+    ULONG i;
 
     KeAcquireSpinLock(&SpoofEventLock, &irql);
     if (SpoofNextSequence >= SPOOF_RING_CAPACITY) {
@@ -32,12 +39,15 @@ VOID SpoofEventPublish(ULONG Source, ULONG IoControlCode, ULONG DeviceNumber)
     event->Action = SpoofActionObserved;
     image = (PCHAR)PsGetProcessImageFileName(PsGetCurrentProcess());
     if (image != NULL) {
-        RtlStringCchCopyNA((NTSTRSAFE_PSTR)event->Image, SPOOF_IMAGE_MAX,
-                           image, SPOOF_IMAGE_MAX - 1);
-        event->ImageChars = (UCHAR)strlen(image);
-        if (event->ImageChars >= SPOOF_IMAGE_MAX) {
-            event->ImageChars = SPOOF_IMAGE_MAX - 1;
+        imageLength = 0;
+        while (image[imageLength] != '\0' && imageLength < SPOOF_IMAGE_MAX - 1) {
+            imageLength++;
         }
+        for (i = 0; i < imageLength; i++) {
+            event->Image[i] = (WCHAR)(UCHAR)image[i];
+        }
+        event->Image[i] = L'\0';
+        event->ImageChars = (UCHAR)imageLength;
     }
     KeReleaseSpinLock(&SpoofEventLock, irql);
 }
