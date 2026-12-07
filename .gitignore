@@ -17,6 +17,10 @@ out/
 *.cat
 *.cer
 
+# Пакеты WDK/SDK из NuGet и артефакты CI
+packages/
+artifacts/
+
 # Логи и временные файлы
 *.log
 *.tmp
