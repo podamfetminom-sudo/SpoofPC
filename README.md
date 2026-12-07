@@ -30,14 +30,21 @@
 
 ## Сборка
 
-Требуется Visual Studio 2022 и WDK 10.0.26100.
+Требуется Visual Studio 2022. Сам WDK и Windows SDK приходят из NuGet через
+`build/packages.config`, отдельно устанавливать их не нужно.
 
-Файлы проекта (`.sln`/`.vcxproj`) и CI в репозиторий пока не добавлены — они
-появятся отдельной итерацией. До этого драйвер собирается вручную: проект
-типа **KMDF Driver, Empty (KMDF)**, платформа x64, Configuration Release,
-`WindowsTargetPlatformVersion = 10.0.26100.0`, `KMDF_VERSION = 1.33`,
-дополнительно `/GS-` и `/guard:cf`. Оба `.c` из `src/driver` добавляются в
-проект.
+```
+nuget restore build/packages.config -PackagesDirectory build/packages
+msbuild build/SpoofPC.sln /p:Configuration=Release /p:Platform=x64
+```
+
+Результат — `build/bin/x64/Release/SpoofCore.sys`. Конфигурация: KMDF 1.33,
+x64 Release, `/GS-`, `/guard:cf`, `/W4` с ошибкой на любое предупреждение.
+
+Пакет для установки собирает CI (`.github/workflows/build.yml`): кладёт `.sys`
+и `.inf` в `artifacts/`, генерирует каталог через `Inf2Cat`, подписывает `sys`
+и `cat` самоподписанным сертификатом и выкладывает артефакт
+`SpoofCore-x64-Release`.
 
 ## Установка для теста
 
@@ -47,17 +54,25 @@
 bcdedit /set testsigning on
 ```
 
-Перезагрузка. После неё:
+Перезагрузка. После неё — либо установка из INF (`.sys`, `.inf` и `.cat` в одном
+каталоге):
 
 ```
-sc create DiskFlt type= kernel start= demand binPath= C:\SpoofPC\DiskFlt.sys
-reg add "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e967-e325-11ce-bfc1-08002be10318}" /v UpperFilters /t REG_MULTI_SZ /d DiskFlt /f
+rundll32 setupapi,InstallHinfSection DefaultInstall 132 .\SpoofCore.inf
+```
+
+либо вручную, если INF не нужен:
+
+```
+sc create SpoofCore type= kernel start= boot binPath= C:\SpoofPC\SpoofCore.sys
+reg add "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e967-e325-11ce-bfc1-08002be10318}" /v UpperFilters /t REG_MULTI_SZ /d SpoofCore /f
 ```
 
 Команда `reg add` **перезаписывает** `UpperFilters` класса `DiskDrive`. Если в
-нём уже есть другие фильтры, добавьте `DiskFlt` к существующему значению
-`REG_MULTI_SZ`, а не заменяйте его. Имя сервиса должно совпадать с записью в
-`UpperFilters`.
+нём уже есть другие фильтры, добавьте `SpoofCore` к существующему значению
+`REG_MULTI_SZ`, а не заменяйте его. INF делает это правильно: `0x00010008`
+означает REG_MULTI_SZ с добавлением к существующему списку. Имя сервиса должно
+совпадать с записью в `UpperFilters`.
 
 После перезагрузки сообщения видны в DebugView (галочка *Capture Kernel*) или
 в WinDbg по `DbgPrint`-каналу.
@@ -66,7 +81,7 @@ reg add "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e967-e325-11ce-bfc1-08
 
 `sc stop` для PnP-фильтра обычно возвращает 1051/1052: драйвер выгружается
 вместе со стеком устройства, а не по команде SCM. Чтобы снять фильтр,
-уберите `DiskFlt` из `UpperFilters` и перезапустите стек диска
+уберите `SpoofCore` из `UpperFilters` и перезапустите стек диска
 (`pnputil /restart-device`), либо перезагрузитесь.
 
 ## Область применения
