@@ -146,7 +146,7 @@ jobs:
           Import-Certificate -FilePath "$stage\SpoofCore.cer" `
             -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
 
-          $roots = @("$env:ProgramFiles\Windows Kits", "$env:ProgramFiles(x86)\Windows Kits", "$env:ProgramFiles\Microsoft SDKs", "$env:ProgramFiles(x86)\Microsoft SDKs")
+          $roots = @("$env:ProgramFiles\Windows Kits", "$env:ProgramFiles(x86)\Windows Kits", "$env:ProgramFiles\Microsoft SDKs", "$env:ProgramFiles(x86)\Microsoft SDKs", "build\packages")
           $all = @()
           foreach ($r in $roots) { if (Test-Path $r) { $all += Get-ChildItem $r -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue } }
           $all | Select-Object -ExpandProperty FullName | Out-File -FilePath "$env:GITHUB_WORKSPACE\signtool-paths.txt"
