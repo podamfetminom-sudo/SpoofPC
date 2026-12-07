@@ -1,0 +1,26 @@
+<Project>
+
+  <!--
+    WDK и Windows SDK приходят из NuGet (build\packages), а не из установленного
+    набора. Эти .props обязаны попасть в проект ДО Microsoft.Cpp.props, иначе
+    toolset WindowsKernelModeDriver10.0 не найдёт WDKContentRoot, поэтому импорт
+    живёт здесь: MSBuild сам подхватывает Directory.Build.props на уровне выше
+    проекта.
+
+    Версии пакетов задаются в build\packages.config и должны совпадать с именами
+    каталогов ниже.
+  -->
+
+  <PropertyGroup>
+    <WDKNuGetVersion>10.0.26100.6584</WDKNuGetVersion>
+    <SDKNuGetVersion>10.0.26100.9457</SDKNuGetVersion>
+    <WDKNuGetPackages>$(MSBuildThisFileDirectory)build\packages\</WDKNuGetPackages>
+  </PropertyGroup>
+
+  <Import Project="$(WDKNuGetPackages)Microsoft.Windows.WDK.x64.$(WDKNuGetVersion)\build\native\Microsoft.Windows.WDK.x64.props"
+          Condition="Exists('$(WDKNuGetPackages)Microsoft.Windows.WDK.x64.$(WDKNuGetVersion)\build\native\Microsoft.Windows.WDK.x64.props')" />
+
+  <Import Project="$(WDKNuGetPackages)Microsoft.Windows.SDK.CPP.x64.$(SDKNuGetVersion)\build\native\Microsoft.Windows.SDK.cpp.x64.props"
+          Condition="Exists('$(WDKNuGetPackages)Microsoft.Windows.SDK.CPP.x64.$(SDKNuGetVersion)\build\native\Microsoft.Windows.SDK.cpp.x64.props')" />
+
+</Project>
