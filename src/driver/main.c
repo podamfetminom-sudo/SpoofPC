@@ -149,6 +149,12 @@ static NTSTATUS DiskFltCreateControlDevice(
         return status;
     }
 
+    status = WdfDeviceCreateSymbolicLink(controlDevice, &(UNICODE_STRING)RTL_CONSTANT_STRING(L"\\DosDevices\\SpoofCoreCtl"));
+    if (!NT_SUCCESS(status)) {
+        WdfObjectDelete(controlDevice);
+        return status;
+    }
+
     status = WdfDeviceCreateDeviceInterface(controlDevice, &DiskFltInterfaceGuid, NULL);
     if (!NT_SUCCESS(status)) {
         DbgPrint(DISKFLT_TAG "WdfDeviceCreateDeviceInterface failed: 0x%08lX\n", status);
