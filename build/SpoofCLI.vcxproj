@@ -54,6 +54,7 @@
     <ClCompile Include="..\src\usermode\proc.c" />
     <ClCompile Include="..\src\usermode\log.c" />
     <ClCompile Include="..\src\usermode\verify.c" />
+    <ClCompile Include="..\src\usermode\events.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\src\usermode\spoofpc.h" />
