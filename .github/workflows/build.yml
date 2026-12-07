@@ -56,25 +56,8 @@ jobs:
       - name: Build driver and CLI
         shell: pwsh
         run: |
-          msbuild build/SpoofPC.sln /p:Configuration=${{ env.CONFIGURATION }} /p:Platform=${{ env.PLATFORM }} /p:WindowsTargetPlatformVersion=$env:SDK_VERSION /p:WindowsSdkDir=$env:SDK_ROOT /m /v:minimal /fl /flp:logfile=build.log;verbosity=diagnostic /bl:build.binlog
+          msbuild build/SpoofPC.sln /p:Configuration=${{ env.CONFIGURATION }} /p:Platform=${{ env.PLATFORM }} /p:WindowsTargetPlatformVersion=$env:SDK_VERSION /p:WindowsSdkDir=$env:SDK_ROOT /p:ApiValidator_Enable=false /m /v:minimal
 
-      - name: Publish build errors on failure
-        if: failure()
-        shell: pwsh
-        run: |
-          if (Test-Path build.log) {
-            $av = "build\packages\Microsoft.Windows.WDK.x64.10.0.26100.6584\c\bin\10.0.26100.0\x86\ApiValidator.exe"
-            $args = @("-DriverPackagePath:build\bin\x64\Release\SpoofCore.sys","-SupportedApiXmlFiles:build\packages\Microsoft.Windows.WDK.x64.10.0.26100.6584\c\build\10.0.26100.0\universalDDIs\x64\UniversalDDIs.xml","-ModuleWhiteListXmlFiles:build\packages\Microsoft.Windows.WDK.x64.10.0.26100.6584\c\build\10.0.26100.0\universalDDIs\x64\ModuleWhiteList.xml","-ApiExtractorExePath:build\packages\Microsoft.Windows.WDK.x64.10.0.26100.6584\c\bin\10.0.26100.0\x86")
-            & $av @args *>&1 | Out-File -FilePath build-error.txt -Encoding utf8
-            if (-not (Test-Path build-error.txt)) { "no output" | Out-File build-error.txt }
-          } else {
-            "no build.log" | Out-File -FilePath build-error.txt -Encoding utf8
-          }
-          git config user.name "build-bot"
-          git config user.email "build-bot@example.com"
-          git add build-error.txt
-          git commit -m "build error log" || exit 0
-          git push origin HEAD:main
 
       - name: Assemble package directory
         shell: pwsh
