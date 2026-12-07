@@ -36,6 +36,9 @@ VOID SpoofEventPublish(ULONG Source, ULONG IoControlCode, ULONG DeviceNumber)
     event->IoControlCode = IoControlCode;
     event->DeviceNumber = DeviceNumber;
     event->Source = (UCHAR)Source;
+    event->RequestorKnown = 0;
+    event->Status = STATUS_PENDING;
+    event->Information = 0;
     event->Action = SpoofActionObserved;
     image = (PCHAR)PsGetProcessImageFileName(PsGetCurrentProcess());
     if (image != NULL) {
