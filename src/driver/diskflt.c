@@ -55,13 +55,15 @@ static VOID DiskFltForwardRequest(
 
 static VOID DiskFltStorageQueryComplete(
     _In_ WDFREQUEST Request,
-    _In_ WDFCONTEXT Context,
-    _In_ PWDF_REQUEST_COMPLETION_PARAMS Params);
+    _In_ WDFIOTARGET Target,
+    _In_ PWDF_REQUEST_COMPLETION_PARAMS Params,
+    _In_ WDFCONTEXT Context);
 
 static VOID DiskFltAtaPassThroughComplete(
     _In_ WDFREQUEST Request,
-    _In_ WDFCONTEXT Context,
-    _In_ PWDF_REQUEST_COMPLETION_PARAMS Params);
+    _In_ WDFIOTARGET Target,
+    _In_ PWDF_REQUEST_COMPLETION_PARAMS Params,
+    _In_ WDFCONTEXT Context);
 
 VOID DiskFltGlobalStats(
     _Out_ ULONG *StorageQuery,
@@ -246,9 +248,11 @@ static VOID DiskFltLogStorageDescriptor(
 
 static VOID DiskFltStorageQueryComplete(
     _In_ WDFREQUEST Request,
-    _In_ WDFCONTEXT Context,
-    _In_ PWDF_REQUEST_COMPLETION_PARAMS Params)
+    _In_ WDFIOTARGET Target,
+    _In_ PWDF_REQUEST_COMPLETION_PARAMS Params,
+    _In_ WDFCONTEXT Context)
 {
+    UNREFERENCED_PARAMETER(Target);
     UNREFERENCED_PARAMETER(Context);
 
     if (NT_SUCCESS(Params->IoStatus.Status)) {
@@ -445,9 +449,11 @@ static VOID DiskFltLogAtaResponse(
 
 static VOID DiskFltAtaPassThroughComplete(
     _In_ WDFREQUEST Request,
-    _In_ WDFCONTEXT Context,
-    _In_ PWDF_REQUEST_COMPLETION_PARAMS Params)
+    _In_ WDFIOTARGET Target,
+    _In_ PWDF_REQUEST_COMPLETION_PARAMS Params,
+    _In_ WDFCONTEXT Context)
 {
+    UNREFERENCED_PARAMETER(Target);
     UNREFERENCED_PARAMETER(Context);
 
     if (NT_SUCCESS(Params->IoStatus.Status)) {
