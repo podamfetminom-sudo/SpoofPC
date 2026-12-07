@@ -83,6 +83,10 @@ static VOID DiskFltEvtControlDeviceControl(
             break;
         }
         query = (PSPOOF_EVENT_QUERY)buffer;
+        if (query->Version != SPOOF_PROTOCOL_VERSION) {
+            status = STATUS_REVISION_MISMATCH;
+            break;
+        }
         capacity = (ULONG)(OutputBufferLength / sizeof(SPOOF_EVENT));
         if (query->Capacity != 0 && query->Capacity < capacity) {
             capacity = query->Capacity;
@@ -149,7 +153,11 @@ static NTSTATUS DiskFltCreateControlDevice(
         return status;
     }
 
-    status = WdfDeviceCreateSymbolicLink(controlDevice, &(UNICODE_STRING)RTL_CONSTANT_STRING(L"\\DosDevices\\SpoofCoreCtl"));
+    {
+        UNICODE_STRING controlLink;
+        RtlInitUnicodeString(&controlLink, L"\\DosDevices\\SpoofCoreCtl");
+        status = WdfDeviceCreateSymbolicLink(controlDevice, &controlLink);
+    }
     if (!NT_SUCCESS(status)) {
         WdfObjectDelete(controlDevice);
         return status;
