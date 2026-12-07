@@ -117,71 +117,64 @@ jobs:
       - name: Sign sys, cat and exe
         shell: pwsh
         run: |
-try {
-            $stage = "stage"
-            $pfx = Join-Path $env:RUNNER_TEMP "spoofpc.pfx"
-            $password = $env:SIGN_PFX_PASSWORD
-            if (-not $password) { $password = "SpoofPC-$(New-Guid)" }
-            $secure = ConvertTo-SecureString -String $password -Force -AsPlainText
+          Start-Transcript -Path "$env:GITHUB_WORKSPACE\sign.txt" -Force
+          $stage = "stage"
+          $pfx = Join-Path $env:RUNNER_TEMP "spoofpc.pfx"
+          $password = $env:SIGN_PFX_PASSWORD
+          if (-not $password) { $password = "SpoofPC-$(New-Guid)" }
+          $secure = ConvertTo-SecureString -String $password -Force -AsPlainText
 
-            if ($env:SIGN_PFX_B64) {
-              Write-Host "signing with SIGN_PFX_B64"
-              [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_B64))
-              $imported = Import-PfxCertificate -FilePath $pfx `
-                -CertStoreLocation Cert:\LocalMachine\My -Password $secure
-              $cert = Get-Item "Cert:\LocalMachine\My\$($imported.Thumbprint)"
-            } else {
-              Write-Host "signing with a self-signed certificate"
-              $cert = New-SelfSignedCertificate -Type CodeSigningCert `
-                -Subject "CN=SpoofPC" -KeyExportPolicy Exportable -KeyLength 2048 `
-                -KeyUsage DigitalSignature -CertStoreLocation Cert:\LocalMachine\My `
-                -NotAfter (Get-Date).AddYears(3) `
-                -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3")
-              Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $secure | Out-Null
+          if ($env:SIGN_PFX_B64) {
+            Write-Host "signing with SIGN_PFX_B64"
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_B64))
+            $imported = Import-PfxCertificate -FilePath $pfx `
+              -CertStoreLocation Cert:\LocalMachine\My -Password $secure
+            $cert = Get-Item "Cert:\LocalMachine\My\$($imported.Thumbprint)"
+          } else {
+            Write-Host "signing with a self-signed certificate"
+            $cert = New-SelfSignedCertificate -Type CodeSigningCert `
+              -Subject "CN=SpoofPC" -KeyExportPolicy Exportable -KeyLength 2048 `
+              -KeyUsage DigitalSignature -CertStoreLocation Cert:\LocalMachine\My `
+              -NotAfter (Get-Date).AddYears(3) `
+              -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3")
+            Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $secure | Out-Null
+          }
+
+          Export-Certificate -Cert $cert -FilePath "$stage\SpoofCore.cer" -Type CERT | Out-Null
+          Import-Certificate -FilePath "$stage\SpoofCore.cer" `
+            -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Import-Certificate -FilePath "$stage\SpoofCore.cer" `
+            -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+
+          $signtool = Get-ChildItem "$env:ProgramFiles(x86)\Windows Kits\10\bin" `
+            -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like '*\x64\signtool.exe' } |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) { throw "signtool not found in Windows SDK" }
+
+          $files = @("$stage\SpoofCore.sys", "$stage\SpoofCore.cat", "$stage\SpoofPC.exe")
+          & $signtool sign /fd SHA256 /f $pfx /p $password `
+            /tr "http://timestamp.digicert.com" /td SHA256 $files
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed with $LASTEXITCODE" }
+
+          foreach ($file in $files) {
+            $status = (Get-AuthenticodeSignature $file).Status
+            Write-Host "$file -> $status"
+            if ($status -ne "Valid" -and $status -ne "NotSupported") {
+              throw "signature not valid: $file ($status)"
             }
+          }
+          Stop-Transcript
+      - name: Publish sign.txt on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          git config user.name "build-bot"
+          git config user.email "build-bot@example.com"
+          git add sign.txt
+          git commit -m "sign transcript" 2>$null
+          git push origin HEAD:main 2>$null
 
-            Export-Certificate -Cert $cert -FilePath "$stage\SpoofCore.cer" -Type CERT | Out-Null
-            Import-Certificate -FilePath "$stage\SpoofCore.cer" `
-              -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
-            Import-Certificate -FilePath "$stage\SpoofCore.cer" `
-              -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
-
-            $signtool = Get-ChildItem "$env:ProgramFiles(x86)\Windows Kits\10\bin" `
-              -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
-              Where-Object { $_.FullName -like '*\x64\signtool.exe' } |
-              Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-            if (-not $signtool) { throw "signtool not found in Windows SDK" }
-
-            $files = @("$stage\SpoofCore.sys", "$stage\SpoofCore.cat", "$stage\SpoofPC.exe")
-            & $signtool sign /fd SHA256 /f $pfx /p $password `
-              /tr "http://timestamp.digicert.com" /td SHA256 $files 2>&1 | Tee-Object -FilePath sign.txt
-            if ($LASTEXITCODE -ne 0) {
-              git config user.name "build-bot"
-              git config user.email "build-bot@example.com"
-              git add sign.txt
-              git commit -m "signtool error log" 2>$null
-              git push origin HEAD:main 2>$null
-              throw "signtool failed with $LASTEXITCODE"
-            }
-
-            foreach ($file in $files) {
-              $status = (Get-AuthenticodeSignature $file).Status
-              Write-Host "$file -> $status"
-              if ($status -ne "Valid" -and $status -ne "NotSupported") {
-                throw "signature not valid: $file ($status)"
-              }
-            }
-
-} catch {
-  $msg = $_.ToString()
-  $msg | Out-File -FilePath "$env:GITHUB_WORKSPACE\sign.txt"
-  git config user.name "build-bot"
-  git config user.email "build-bot@example.com"
-  git add "$env:GITHUB_WORKSPACE\sign.txt"
-  git commit -m "SIGN ERROR: $msg" 2>$null
-  git push origin HEAD:main 2>$null
-  exit 1
-}
       - name: Smoke test CLI
         shell: pwsh
         run: |
