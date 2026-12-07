@@ -26,6 +26,25 @@ jobs:
                             -OutFile nuget.exe -UseBasicParsing
           .\nuget.exe restore build\packages.config -PackagesDirectory build\packages -NonInteractive
 
+      - name: Inspect Windows SDK roots
+        shell: pwsh
+        run: |
+          $roots = @("$env:ProgramFiles\Windows Kits\10", "${env:ProgramFiles(x86)}\Windows Kits\10")
+          foreach ($r in $roots) {
+            Write-Host "ROOT: $r"
+            if (Test-Path $r) { Get-ChildItem "$r\Include" -Directory -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name }
+            else { Write-Host "MISSING" }
+          }
+          $reg = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -ErrorAction SilentlyContinue).KitsRoot10
+          Write-Host "REGISTRY KitsRoot10=$reg"
+          if ($reg) { Get-ChildItem "$reg\Include" -Directory -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name }
+          if ($reg) {
+            $v='10.0.26100.0'
+            foreach ($sub in 'shared','um','ucrt','winrt') {
+              Write-Host "SUBDIR $v\$sub exists: $(Test-Path (Join-Path $reg (Join-Path 'Include' (Join-Path $v $sub))))"
+            }
+          }
+
       - name: Detect Windows SDK
         shell: pwsh
         run: |
@@ -105,7 +124,7 @@ jobs:
       - name: Verify signatures
         shell: pwsh
         run: |
-          $cer = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new("$PWD\artifacts\SpoofPC.cer")
+          $cer = [System.Security.Cryptography.X509Certificates:X509Certificate2]::new("$PWD\artifacts\SpoofPC.cer")
           $expected = $cer.Thumbprint
           foreach ($f in 'SpoofCore.sys','SpoofCore.cat','SpoofPC.exe') {
             $s = Get-AuthenticodeSignature "artifacts\$f"
