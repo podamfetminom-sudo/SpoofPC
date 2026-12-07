@@ -56,7 +56,7 @@ jobs:
       - name: Build driver and CLI
         shell: pwsh
         run: |
-          msbuild build/SpoofPC.sln /p:Configuration=${{ env.CONFIGURATION }} /p:Platform=${{ env.PLATFORM }} /p:WindowsTargetPlatformVersion=$env:SDK_VERSION /p:WindowsSdkDir=$env:SDK_ROOT /p:ApiValidator_Enable=false /m /v:minimal
+          msbuild build/SpoofPC.sln /p:Configuration=${{ env.CONFIGURATION }} /p:Platform=${{ env.PLATFORM }} /p:WindowsTargetPlatformVersion=$env:SDK_VERSION /p:WindowsSdkDir=$env:SDK_ROOT /m /v:minimal
 
 
       - name: Assemble package directory
@@ -85,39 +85,12 @@ jobs:
           $inf2cat = $candidates | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $inf2cat) { throw "Inf2Cat.exe not found" }
           Write-Host "using $($inf2cat.FullName)"
-          $ic = "build\packages\Microsoft.Windows.WDK.x64.10.0.26100.6584\c\bin\10.0.26100.0\x86\Inf2Cat.exe"
-          $dp = (Resolve-Path stage).Path
-          "CMD: $ic /driver:$dp /os:10_X64" | Out-File -FilePath inf2cat.txt
-          & $ic /driver:$dp /os:10_X64 2>&1 | Out-File -FilePath inf2cat.txt -Append
-          "EXIT=$LASTEXITCODE" | Out-File -FilePath inf2cat.txt -Append
-          if ($LASTEXITCODE -ne 0) {
-            git config user.name "build-bot"
-            git config user.email "build-bot@example.com"
-            git add inf2cat.txt
-            git commit -m "inf2cat error log" 2>$null
-            git push origin HEAD:main 2>$null
-            throw "inf2cat failed with $LASTEXITCODE"
-          }
-
-      - name: Publish inf2cat log on failure
-        if: failure()
-        shell: pwsh
-        run: |
-          try {
-            if (Test-Path inf2cat.txt) { Get-Content inf2cat.txt }
-            git config user.name "build-bot"
-            git config user.email "build-bot@example.com"
-            git add inf2cat.txt
-            git commit -m "inf2cat error log" || Write-Host "nothing to commit"
-            git push origin HEAD:main
-          } catch {
-            Write-Host "PUBLISH ERROR: $_"
-          }
+          & $inf2cat.FullName /driver:stage /os:10_X64
+          if ($LASTEXITCODE -ne 0) { throw "inf2cat failed with $LASTEXITCODE" }
 
       - name: Sign sys, cat and exe
         shell: pwsh
         run: |
-          Start-Transcript -Path "$env:GITHUB_WORKSPACE\sign.txt" -Force
           $stage = "stage"
           $pfx = Join-Path $env:RUNNER_TEMP "spoofpc.pfx"
           $password = $env:SIGN_PFX_PASSWORD
@@ -146,11 +119,10 @@ jobs:
           Import-Certificate -FilePath "$stage\SpoofCore.cer" `
             -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
 
-          $roots = @("$env:ProgramFiles\Windows Kits", "$env:ProgramFiles(x86)\Windows Kits", "$env:ProgramFiles\Microsoft SDKs", "$env:ProgramFiles(x86)\Microsoft SDKs", "build\packages")
-          $all = @()
-          foreach ($r in $roots) { if (Test-Path $r) { $all += Get-ChildItem $r -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue } }
-          $all | Select-Object -ExpandProperty FullName | Out-File -FilePath "$env:GITHUB_WORKSPACE\signtool-paths.txt"
-          $signtool = $all | Where-Object { $_.FullName -like '*\x64\signtool.exe' } | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          $signtool = Get-ChildItem "$env:ProgramFiles(x86)\Windows Kits\10\bin" `
+            -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like '*\x64\signtool.exe' } |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
           if (-not $signtool) { throw "signtool not found in Windows SDK" }
 
           $files = @("$stage\SpoofCore.sys", "$stage\SpoofCore.cat", "$stage\SpoofPC.exe")
@@ -165,17 +137,6 @@ jobs:
               throw "signature not valid: $file ($status)"
             }
           }
-          Stop-Transcript
-      - name: Publish sign.txt on failure
-        if: failure()
-        shell: pwsh
-        run: |
-          git config user.name "build-bot"
-          git config user.email "build-bot@example.com"
-          git add sign.txt signtool-paths.txt
-          git commit -m "sign transcript" 2>$null
-          git push origin HEAD:main 2>$null
-
       - name: Smoke test CLI
         shell: pwsh
         run: |
