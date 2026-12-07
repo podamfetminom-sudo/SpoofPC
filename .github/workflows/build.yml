@@ -87,8 +87,8 @@ jobs:
           Write-Host "using $($inf2cat.FullName)"
           $ic = "build\packages\Microsoft.Windows.WDK.x64.10.0.26100.6584\c\bin\10.0.26100.0\x86\Inf2Cat.exe"
           $dp = (Resolve-Path stage).Path
-          Write-Output "CMD: $ic /driver:$dp /os:10_X64"
-          & $ic /driver:$dp /os:10_X64 2>&1 | Tee-Object -FilePath inf2cat.txt
+          "CMD: $ic /driver:$dp /os:10_X64" | Out-File -FilePath inf2cat.txt
+          & $ic /driver:$dp /os:10_X64 2>&1 | Out-File -FilePath inf2cat.txt -Append
           "EXIT=$LASTEXITCODE" | Out-File -FilePath inf2cat.txt -Append
           if ($LASTEXITCODE -ne 0) {
             git config user.name "build-bot"
