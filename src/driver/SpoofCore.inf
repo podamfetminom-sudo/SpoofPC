@@ -1,0 +1,56 @@
+; SpoofCore.inf - верхний фильтр класса DiskDrive.
+;
+; Установка из каталога с файлами:
+;   rundll32 setupapi,InstallHinfSection DefaultInstall 132 .\SpoofCore.inf
+; Каталог .cat должен быть подписан до установки.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = DiskDrive
+ClassGuid   = {4d36e967-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+CatalogFile = SpoofCore.cat
+DriverVer   = 12/07/2026,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+SpoofCore.sys = 1,,
+
+[SpoofCore.CopyFiles]
+SpoofCore.sys
+
+[DefaultInstall.NTamd64]
+CopyFiles = SpoofCore.CopyFiles
+AddReg    = SpoofCore.AddRegistry
+
+[DefaultInstall.NTamd64.Services]
+AddService = SpoofCore,,SpoofCore.Service
+
+[DefaultInstall.NTamd64.Wdf]
+KmdfService = SpoofCore, SpoofCore.WdfSection
+
+[SpoofCore.WdfSection]
+KmdfLibraryVersion = 1.33
+
+; 0x00010008 = REG_MULTI_SZ + append: добавляет фильтр к существующему списку,
+; а не затирает чужие фильтры класса.
+[SpoofCore.AddRegistry]
+HKLM,SYSTEM\CurrentControlSet\Control\Class\{4d36e967-e325-11ce-bfc1-08002be10318},UpperFilters,0x00010008,SpoofCore
+
+[SpoofCore.Service]
+DisplayName    = %ServiceName%
+ServiceType    = 1
+StartType      = 0
+ErrorControl   = 1
+ServiceBinary  = %12%\SpoofCore.sys
+
+[Strings]
+ProviderName = "SpoofPC"
+DiskName     = "SpoofPC DiskDrive filter"
+ServiceName  = "SpoofPC DiskDrive filter driver"
