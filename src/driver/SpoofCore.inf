@@ -1,8 +1,12 @@
-; SpoofCore.inf - верхний фильтр класса DiskDrive.
+; SpoofCore.inf - верхний фильтр класса DiskDrive, пакет для pnputil.
 ;
-; Установка из каталога с файлами:
-;   rundll32 setupapi,InstallHinfSection DefaultInstall 132 .\SpoofCore.inf
-; Каталог .cat должен быть подписан до установки.
+; Установка:  pnputil /add-driver SpoofCore.inf /install
+; Удаление:   pnputil /delete-driver oemNN.inf /uninstall /force
+;
+; ВАЖНО: это пакет фильтра. AddService идёт без SPSVCINST_ASSOCSERVICE
+; (0x00000002), поэтому сервис SpoofCore не становится function driver
+; диска: function driver остаётся disk.sys, а SpoofCore только встаёт
+; верхним фильтром через UpperFilters.
 
 [Version]
 Signature   = "$WINDOWS NT$"
@@ -22,26 +26,37 @@ DefaultDestDir = 12
 [SourceDisksFiles]
 SpoofCore.sys = 1,,
 
-[SpoofCore.CopyFiles]
-SpoofCore.sys
+[Manufacturer]
+%ManufacturerName% = SpoofCoreModels, NTamd64
 
-[DefaultInstall.NTamd64]
+; GenDisk - compatible ID дисковых устройств (его выставляют порты SCSI/ATA и
+; USBSTOR), поэтому одна models-запись накрывает весь класс дисков.
+[SpoofCoreModels.NTamd64]
+%DiskDriveDesc% = SpoofCore.Install, GenDisk
+
+[SpoofCore.Install]
 CopyFiles = SpoofCore.CopyFiles
-AddReg    = SpoofCore.AddRegistry
 
-[DefaultInstall.NTamd64.Services]
+; HKR в DDInstall.HW - hardware key конкретного устройства, то есть
+; device-specific UpperFilters. 0x00010008 = REG_MULTI_SZ + append:
+; фильтр добавляется к списку, а не затирает чужие записи.
+[SpoofCore.Install.HW]
+AddReg = SpoofCore.FilterReg
+
+[SpoofCore.FilterReg]
+HKR,,"UpperFilters",0x00010008,"SpoofCore"
+
+[SpoofCore.Install.Services]
 AddService = SpoofCore,,SpoofCore.Service
 
-[DefaultInstall.NTamd64.Wdf]
+[SpoofCore.Install.Wdf]
 KmdfService = SpoofCore, SpoofCore.WdfSection
 
 [SpoofCore.WdfSection]
 KmdfLibraryVersion = 1.33
 
-; 0x00010008 = REG_MULTI_SZ + append: добавляет фильтр к существующему списку,
-; а не затирает чужие фильтры класса.
-[SpoofCore.AddRegistry]
-HKLM,SYSTEM\CurrentControlSet\Control\Class\{4d36e967-e325-11ce-bfc1-08002be10318},UpperFilters,0x00010008,SpoofCore
+[SpoofCore.CopyFiles]
+SpoofCore.sys
 
 [SpoofCore.Service]
 DisplayName    = %ServiceName%
@@ -51,6 +66,8 @@ ErrorControl   = 1
 ServiceBinary  = %12%\SpoofCore.sys
 
 [Strings]
-ProviderName = "SpoofPC"
-DiskName     = "SpoofPC DiskDrive filter"
-ServiceName  = "SpoofPC DiskDrive filter driver"
+ProviderName     = "SpoofPC"
+ManufacturerName = "SpoofPC"
+DiskName         = "SpoofPC DiskDrive filter"
+DiskDriveDesc    = "SpoofPC DiskDrive filter"
+ServiceName      = "SpoofPC DiskDrive filter driver"

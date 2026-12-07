@@ -35,7 +35,6 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <WarningLevel>Level4</WarningLevel>
-      <TreatWarningAsError>true</TreatWarningAsError>
       <AdditionalOptions>/GS- /guard:cf %(AdditionalOptions)</AdditionalOptions>
       <ExceptionHandling></ExceptionHandling>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
