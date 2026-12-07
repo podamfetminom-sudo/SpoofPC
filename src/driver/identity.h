@@ -68,8 +68,8 @@ typedef struct _SPOOF_EVENT {
     WCHAR Image[SPOOF_IMAGE_MAX];
     CHAR Original[SPOOF_SERIAL_MAX];
     CHAR Applied[SPOOF_SERIAL_MAX];
-    NTSTATUS Status;
-    ULONG_PTR Information;
+    LONG Status;
+    ULONGLONG Information;
 } SPOOF_EVENT, *PSPOOF_EVENT;
 
 typedef struct _SPOOF_STATS {
