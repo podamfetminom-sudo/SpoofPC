@@ -12,7 +12,7 @@
 
 #include <ntddk.h>
 #include <wdf.h>
-#include "identity.h"
+#include "event.h"
 
 NTSTATUS SpoofEventQuery(PSPOOF_EVENT Events, ULONG Capacity, LONGLONG SinceSequence, ULONG *Count, LONGLONG *NextSequence);
 VOID SpoofEventStats(PSPOOF_STATS Stats);
@@ -188,6 +188,7 @@ NTSTATUS DriverEntry(
     _In_ PDRIVER_OBJECT DriverObject,
     _In_ PUNICODE_STRING RegistryPath)
 {
+    SpoofEventInitialize();
     WDF_DRIVER_CONFIG config;
     WDFDRIVER driver;
     NTSTATUS status;
