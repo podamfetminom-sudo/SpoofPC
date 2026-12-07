@@ -1,21 +1,22 @@
-; SpoofCore.inf - верхний фильтр класса DiskDrive, пакет для pnputil.
+; SpoofCore.inf - расширение класса DiskDrive: верхний фильтр дисков.
 ;
 ; Установка:  pnputil /add-driver SpoofCore.inf /install
 ; Удаление:   pnputil /delete-driver oemNN.inf /uninstall /force
 ;
-; ВАЖНО: это пакет фильтра. AddService идёт без SPSVCINST_ASSOCSERVICE
-; (0x00000002), поэтому сервис SpoofCore не становится function driver
-; диска: function driver остаётся disk.sys, а SpoofCore только встаёт
-; верхним фильтром через UpperFilters.
+; Пакет оформлен как extension INF (Class=Extension + ExtensionId), поэтому PnP
+; применяет его поверх базового драйвера диска: function driver остаётся
+; disk.sys, а SpoofCore регистрируется декларативным фильтром (AddFilter) и не
+; может подменить function driver.
 
 [Version]
 Signature   = "$WINDOWS NT$"
-Class       = DiskDrive
-ClassGuid   = {4d36e967-e325-11ce-bfc1-08002be10318}
+Class       = Extension
+ClassGuid   = {e2f84ce7-8efa-411c-aa69-97454ca4cb57}
 Provider    = %ProviderName%
 CatalogFile = SpoofCore.cat
 DriverVer   = 12/07/2026,1.0.0.0
 PnpLockdown = 1
+ExtensionId = {7B2D4E19-5C6A-4F83-9E1B-3A8D6C2F5B07}
 
 [DestinationDirs]
 DefaultDestDir = 12
@@ -37,17 +38,16 @@ SpoofCore.sys = 1,,
 [SpoofCore.Install]
 CopyFiles = SpoofCore.CopyFiles
 
-; HKR в DDInstall.HW - hardware key конкретного устройства, то есть
-; device-specific UpperFilters. 0x00010008 = REG_MULTI_SZ + append:
-; фильтр добавляется к списку, а не затирает чужие записи.
-[SpoofCore.Install.HW]
-AddReg = SpoofCore.FilterReg
-
-[SpoofCore.FilterReg]
-HKR,,"UpperFilters",0x00010008,"SpoofCore"
-
 [SpoofCore.Install.Services]
 AddService = SpoofCore,,SpoofCore.Service
+
+; Декларативный фильтр (Windows 10 1903+): позиция в стеке задаётся
+; метаданными, значение UpperFilters в реестре не используется.
+[SpoofCore.Install.Filters]
+AddFilter = SpoofCore,,SpoofCore.FilterPosition
+
+[SpoofCore.FilterPosition]
+FilterPosition = Upper
 
 [SpoofCore.Install.Wdf]
 KmdfService = SpoofCore, SpoofCore.WdfSection
@@ -61,7 +61,7 @@ SpoofCore.sys
 [SpoofCore.Service]
 DisplayName    = %ServiceName%
 ServiceType    = 1
-StartType      = 0
+StartType      = 1
 ErrorControl   = 1
 ServiceBinary  = %12%\SpoofCore.sys
 

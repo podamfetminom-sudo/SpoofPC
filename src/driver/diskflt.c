@@ -6,8 +6,9 @@
 // печатает в DbgPrint код IOCTL, длины буферов и смещение строки серийника,
 // после чего прозрачно пробрасывает запрос вниз по стеку.
 //
-// Все буферы METHOD_BUFFERED, то есть системные, а не пользовательские:
-// ProbeForRead/ProbeForWrite здесь неприменимы, буферы уже в ядре.
+// Основной путь — METHOD_BUFFERED: буферы уже системные, ProbeForRead здесь
+// неприменим. Для _DIRECT блок данных приходит через MDL запроса, его
+// отображение делается MmGetSystemAddressForMdlSafe.
 // ---------------------------------------------------------------------------
 
 #include <ntddk.h>
@@ -24,6 +25,10 @@
 #define DISKFLT_ATA_SERIAL_OFFSET    0x14  // слово 10 = байт 0x14
 #define DISKFLT_ATA_SERIAL_WORDS     10    // слова 10..19
 #define DISKFLT_ATA_SERIAL_MAX       20    // символов в серийнике ATA
+// _DIRECT: серийник читается по 0x14 от начала MDL, значит MDL должен
+// покрывать смещение плюс сами 20 байт серийника.
+#define DISKFLT_ATA_DIRECT_MIN_BYTES \
+    ((ULONG)(DISKFLT_ATA_SERIAL_OFFSET + DISKFLT_ATA_SERIAL_MAX))
 #define DISKFLT_SERIAL_PRINT_MAX     32    // предел печати строки дескриптора
 
 // Счётчики для IOCTL_DISKFLT_QUERY_STATS: суммарно по всем дискам.
@@ -311,6 +316,65 @@ static VOID DiskFltLogAtaRequest(
     }
 }
 
+// _DIRECT: блок IDENTIFY лежит в пользовательском буфере, который стек отдаёт
+// через MDL запроса. Completion-рутина может выполняться в контексте другого
+// процесса, поэтому адрес юзермода здесь не разыменовывается — берётся MDL и
+// отображается. Сам MDL WDFMEMORY не отдаёт, поэтому он берётся из IRP.
+static VOID DiskFltLogAtaDirectSerial(
+    _In_ WDFREQUEST Request,
+    _In_ ULONG IoControlCode)
+{
+    WDFMEMORY outputMemory = NULL;
+    PMDL mdl;
+    PVOID block;
+    ULONG blockBytes;
+    CHAR serial[DISKFLT_ATA_SERIAL_MAX + 1];
+    NTSTATUS status;
+
+    status = WdfRequestRetrieveOutputMemory(Request, &outputMemory);
+    if (!NT_SUCCESS(status)) {
+        DbgPrint(DISKFLT_TAG "ata response: ioctl=0x%08lX direct, "
+                 "output memory недоступна (0x%08lX)\n",
+                 IoControlCode, status);
+        return;
+    }
+
+    mdl = WdfRequestWdmGetIrp(Request)->MdlAddress;
+    if (mdl == NULL) {
+        // METHOD_BUFFERED-запрос без MDL: DataBufferOffset остаётся адресом
+        // юзермода, из ядра его не читаем.
+        DbgPrint(DISKFLT_TAG "ata response: ioctl=0x%08lX IDENTIFY direct, "
+                 "MDL не передан, серийник не читаем\n",
+                 IoControlCode);
+        return;
+    }
+
+    blockBytes = MmGetMdlByteCount(mdl);
+    if (blockBytes < DISKFLT_ATA_DIRECT_MIN_BYTES) {
+        DbgPrint(DISKFLT_TAG "ata response: ioctl=0x%08lX IDENTIFY direct, "
+                 "MDL мал: %lu < %lu байт\n",
+                 IoControlCode, blockBytes, DISKFLT_ATA_DIRECT_MIN_BYTES);
+        return;
+    }
+
+    block = MmGetSystemAddressForMdlSafe(mdl, LowPagePriority | MdlMappingNoExecute);
+    if (block == NULL) {
+        DbgPrint(DISKFLT_TAG "ata response: ioctl=0x%08lX IDENTIFY direct, "
+                 "MmGetSystemAddressForMdlSafe вернул NULL\n",
+                 IoControlCode);
+        return;
+    }
+
+    DiskFltAtaCopyString((const UCHAR *)block + DISKFLT_ATA_SERIAL_OFFSET,
+                         DISKFLT_ATA_SERIAL_WORDS,
+                         serial,
+                         DISKFLT_ATA_SERIAL_MAX);
+
+    DbgPrint(DISKFLT_TAG "ata response: ioctl=0x%08lX IDENTIFY direct "
+             "serial=\"%s\" (offset 0x%lX от начала MDL, %lu байт)\n",
+             IoControlCode, serial, (ULONG)DISKFLT_ATA_SERIAL_OFFSET, blockBytes);
+}
+
 static VOID DiskFltLogAtaResponse(
     _In_ WDFREQUEST Request)
 {
@@ -354,13 +418,8 @@ static VOID DiskFltLogAtaResponse(
         return;
     }
 
-    if (ioControlCode != IOCTL_ATA_PASS_THROUGH) {
-        // _DIRECT: в DataBufferOffset лежит адрес юзермода, не разыменовываем
-        // его из ядра и из completion-рутины тем более.
-        DbgPrint(DISKFLT_TAG "ata response: ioctl=0x%08lX IDENTIFY direct, "
-                 "dataOffset=%llu (user VA, серийник не читаем)\n",
-                 ioControlCode,
-                 (unsigned long long)ata->DataBufferOffset);
+    if (ioControlCode == IOCTL_ATA_PASS_THROUGH_DIRECT) {
+        DiskFltLogAtaDirectSerial(Request, ioControlCode);
         return;
     }
 

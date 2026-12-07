@@ -22,9 +22,11 @@
   серийника;
 - `IOCTL_ATA_PASS_THROUGH` и `IOCTL_ATA_PASS_THROUGH_DIRECT` — `Length`,
   `AtaFlags`, код ATA-команды, `DataTransferLength`, `DataBufferOffset`, а для
-  `IDENTIFY DEVICE` (0xEC) — серийник из слов 10..19 (смещение 0x14 в блоке
-  IDENTIFY). Для `_DIRECT` серийник не читается: `DataBufferOffset` — адрес
-  юзермода, ядро его не разыменовывает.
+  `IDENTIFY DEVICE` (0xEC) — серийник из слов 10..19 блока IDENTIFY:
+  - `_BUFFERED`: смещение 0x14 от начала структуры в системном буфере;
+  - `_DIRECT`: смещение 0x14 от начала MDL запроса, если он передан и покрывает
+    минимум 0x14 + 20 байт. Без MDL серийник не читается: `DataBufferOffset`
+    остаётся адресом юзермода.
 
 При снятии фильтра в отладочный вывод уходят счётчики обработанных запросов.
 
@@ -61,21 +63,22 @@ bcdedit /set testsigning on
 pnputil /add-driver SpoofCore.inf /install
 ```
 
-`/install` ставит пакет на все подходящие устройства: models-запись матчится по
-compatible ID `GenDisk`, создаётся сервис `SpoofCore`, и он дописывается в
-`UpperFilters` hardware key каждого найденного диска. После установки нужна
-перезагрузка.
+Пакет — **extension INF**: `Class = Extension`, свой `ExtensionId`. PnP
+применяет его поверх базового драйвера диска, то есть `disk.sys` остаётся
+function driver, а `SpoofCore` регистрируется верхним фильтром декларативно
+(`AddFilter` + `FilterPosition = Upper`), без записи в `UpperFilters`. Матчинг
+идёт по compatible ID `GenDisk`, поэтому расширение применяется ко всему классу
+дисков, включая подключённые позже.
 
-Диски, подключённые позже, пакет сам не накроет: у них свой hardware key.
-Чтобы фильтр работал на весь класс, включая будущие диски, нужна запись в
-ключ класса — см. «Вручную, без INF», пункт с `reg add`.
-
-Проверить результат:
+После установки — перезагрузка. Проверить:
 
 ```
+pnputil /enum-drivers
 sc query SpoofCore
-reg query "HKLM\SYSTEM\CurrentControlSet\Enum\SCSI" /s /v UpperFilters
 ```
+
+В `enum-drivers` пакет виден в классе `Extension` (`Original Name:
+SpoofCore.inf`).
 
 ### Вручную, без INF
 
@@ -91,9 +94,9 @@ system/boot-стартом там, поэтому `.sys` копируется д
 
 `reg add` **перезаписывает** `UpperFilters` класса `DiskDrive`. Если в нём уже
 есть другие фильтры, добавьте `SpoofCore` к существующему значению
-`REG_MULTI_SZ`, а не заменяйте его (INF делает это правильно: `0x00010008`
-означает REG_MULTI_SZ с добавлением). Имя сервиса должно совпадать с записью в
-`UpperFilters`.
+`REG_MULTI_SZ`, а не заменяйте его. Имя сервиса должно совпадать с записью в
+`UpperFilters`. Это единственный путь, который пишет `UpperFilters`: пакет из
+INF регистрирует фильтр декларативно и ключ не трогает.
 
 После перезагрузки сообщения видны в DebugView (галочка *Capture Kernel*) или
 в WinDbg по `DbgPrint`-каналу.
@@ -105,9 +108,10 @@ pnputil /enum-drivers
 pnputil /delete-driver oemNN.inf /uninstall /force
 ```
 
-Номер `oemNN.inf` берётся из вывода `enum-drivers` (совпадение по
-`Original Name: SpoofCore.inf`). Для ручной установки — `sc delete SpoofCore`
-и удаление `SpoofCore` из `UpperFilters` класса.
+`oemNN.inf` берётся из вывода `enum-drivers` по строке
+`Original Name: SpoofCore.inf`. Удаление пакета убирает и декларативную
+регистрацию фильтра. Для ручной установки — `sc delete SpoofCore`, удаление
+`SpoofCore` из `UpperFilters` класса и `SpoofCore.sys` из `System32\drivers`.
 
 `sc stop` для PnP-фильтра обычно возвращает 1051/1052: драйвер выгружается
 вместе со стеком устройства, а не по команде SCM.
@@ -134,8 +138,16 @@ pnputil /delete-driver oemNN.inf /uninstall /force
 
    `Default` обычно равен `1`, то есть нужен `ControlSet001`.
 
-3. Посмотреть и переписать список фильтров класса без `SpoofCore`, сохранив
-   остальные:
+3. Если фильтр ставился пакетом — снять сам пакет, это убирает и
+   декларативную регистрацию фильтра:
+
+   ```
+   dism /image:C:\ /get-drivers
+   dism /image:C:\ /remove-driver /driver:oemNN.inf
+   ```
+
+4. При ручной установке фильтр записан в `UpperFilters` класса. Посмотреть и
+   переписать список без `SpoofCore`, сохранив остальные:
 
    ```
    reg query "HKLM\Offline\ControlSet001\Control\Class\{4d36e967-e325-11ce-bfc1-08002be10318}" /v UpperFilters
@@ -146,22 +158,22 @@ pnputil /delete-driver oemNN.inf /uninstall /force
    `/d "partmgr\0fvevol"`. Если фильтров не осталось, значение удаляется:
    `reg delete "<тот же ключ>" /v UpperFilters /f`.
 
-4. Если фильтр ставился пакетом, он записан ещё и в hardware key каждого диска.
-   Найти и переписать так же:
+5. Тогда же стоит проверить hardware key дисков — при ручной установке через
+   `devcon`/`AddReg` фильтр мог попасть и туда:
 
    ```
    reg query "HKLM\Offline\ControlSet001\Enum\SCSI" /s /v UpperFilters
    reg add "<ключ устройства>" /v UpperFilters /t REG_MULTI_SZ /d "<остальные>" /f
    ```
 
-5. На всякий случай перевести сервис в disabled (`4`), чтобы он не поднялся до
-   исправления ключей:
+6. Дополнительно можно отключить сам сервис (`4`), но это не заменяет шаги 3–5:
+   при живой регистрации фильтра отключённый сервис оставит диск с ошибкой.
 
    ```
    reg add "HKLM\Offline\ControlSet001\Services\SpoofCore" /v Start /t REG_DWORD /d 4 /f
    ```
 
-6. Выгрузить куст и перезагрузиться:
+7. Выгрузить куст и перезагрузиться:
 
    ```
    reg unload HKLM\Offline
