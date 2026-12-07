@@ -43,18 +43,20 @@ jobs:
       - name: Detect Windows SDK
         shell: pwsh
         run: |
-          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\Include"
+          $sdkRoot = "${env:ProgramFiles(x86)}\Windows Kits\10"
+          $kits = "$sdkRoot\Include"
           $v = Get-ChildItem $kits -Directory -ErrorAction SilentlyContinue |
                Where-Object { $_.Name -match '^10\.0\.\d+\.0$' } |
                Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty Name
           if (-not $v) { throw "No Windows SDK installed under $kits" }
           "SDK_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "detected: $v"
+          "SDK_ROOT=$sdkRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "detected: $v under $sdkRoot"
 
       - name: Build driver and CLI
         shell: pwsh
         run: |
-          msbuild build/SpoofPC.sln /p:Configuration=${{ env.CONFIGURATION }} /p:Platform=${{ env.PLATFORM }} /p:WindowsTargetPlatformVersion=$env:SDK_VERSION /m /v:minimal
+          msbuild build/SpoofPC.sln /p:Configuration=${{ env.CONFIGURATION }} /p:Platform=${{ env.PLATFORM }} /p:WindowsTargetPlatformVersion=$env:SDK_VERSION /p:WindowsSdkDir=$env:SDK_ROOT /m /v:minimal
 
       - name: Assemble package directory
         shell: pwsh
