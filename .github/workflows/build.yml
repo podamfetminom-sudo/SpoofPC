@@ -1,1 +1,170 @@
-bmFtZTogYnVpbGQKCm9uOgogIHB1c2g6CiAgICBicmFuY2hlczogW21haW5dCiAgICB0YWdzOiBbJ3YqJ10KICBwdWxsX3JlcXVlc3Q6CiAgd29ya2Zsb3dfZGlzcGF0Y2g6CgpwZXJtaXNzaW9uczoKICBjb250ZW50czogd3JpdGUKCmpvYnM6CiAgYnVpbGQ6CiAgICBydW5zLW9uOiB3aW5kb3dzLTIwMjIKICAgIHN0ZXBzOgogICAgICAtIHVzZXM6IGFjdGlvbnMvY2hlY2tvdXRAdjQKCiAgICAgIC0gbmFtZTogU2V0dXAgTVNCdWlsZAogICAgICAgIHVzZXM6IG1pY3Jvc29mdC9zZXR1cC1tc2J1aWxkQHYyCgogICAgICAtIG5hbWU6IFJlc3RvcmUgV0RLIGFuZCBTREsgcGFja2FnZXMKICAgICAgICBzaGVsbDogcHdzaAogICAgICAgIHJ1bjogfAogICAgICAgICAgSW52b2tlLVdlYlJlcXVlc3QgLVVyaSBodHRwczovL2Rpc3QubnVnZXQub3JnL3dpbi14ODYtY29tbWFuZGxpbmUvbGF0ZXN0L251Z2V0LmV4ZSBgCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAtT3V0RmlsZSBudWdldC5leGUgLVVzZUJhc2ljUGFyc2luZwogICAgICAgICAgLlxudWdldC5leGUgcmVzdG9yZSBidWlsZFxwYWNrYWdlcy5jb25maWcgLVBhY2thZ2VzRGlyZWN0b3J5IGJ1aWxkXHBhY2thZ2VzIC1Ob25JbnRlcmFjdGl2ZQoKICAgICAgLSBuYW1lOiBJbnNwZWN0IFdpbmRvd3MgU0RLIHJvb3RzCiAgICAgICAgc2hlbGw6IHB3c2gKICAgICAgICBydW46IHwKICAgICAgICAgICRyZWcgPSAoR2V0LUl0ZW1Qcm9wZXJ0eSAnSEtMTTpcU09GVFdBUkVcTWljcm9zb2Z0XFdpbmRvd3MgS2l0c1xJbnN0YWxsZWQgUm9vdHMnIC1FcnJvckFjdGlvbiBTaWxlbnRseUNvbnRpbnVlKS5LaXRzUm9vdDEwCiAgICAgICAgICBXcml0ZS1Ib3N0ICJSRUdJU1RSWSBLaXRzUm9vdDEwPSRyZWciCiAgICAgICAgICBmb3JlYWNoICgkc3ViIGluICdzaGFyZWQnLCd1bScsJ3VjcnQnLCd3aW5ydCcpIHsKICAgICAgICAgICAgV3JpdGUtSG9zdCAiU1VCRElSIDcuMC4yNjEwMC4wXFwkc3ViIGV4aXN0czogJChUZXN0LVBhdGggKEpvaW4tUGF0aCAkcmVnIChKb2luLVBhdGggJ0luY2x1ZGUnIChKb2luLVBhdGggJzEwLjAuMjYxMDAuMCcgJHN1YikpKSkpIgogICAgICAgICAgfQogICAgICAgICAgV3JpdGUtSG9zdCAiV2luZG93cy5oIGV4aXN0czogJChUZXN0LVBhdGggKEpvaW4tUGF0aCAkcmVnICdJbmNsdWRlXDEwLjAuMjYxMDAuMFx1bVxXaW5kb3dzLmgnKSkpIgogICAgICAgICAgJG1hbmlmZXN0cyA9IEdldC1DaGlsZEl0ZW0gJHJlZyAtUmVjdXJzZSAtRmlsdGVyICdTREtNYW5pZmVzdC54bWwnIC1FcnJvckFjdGlvbiBTaWxlbnRseUNvbnRpbnVlIHwgU2VsZWN0LU9iamVjdCAtRmlyc3QgMjAgLUV4cGFuZFByb3BlcnR5IEZ1bGxOYW1lCiAgICAgICAgICBXcml0ZS1Ib3N0ICJTREtNYW5pZmVzdC54bWwgZmlsZXM6IgogICAgICAgICAgJG1hbmlmZXN0cyB8IEZvckVhY2gtT2JqZWN0IHsgV3JpdGUtSG9zdCAiICAkXyIgfQogICAgICAgICAgV3JpdGUtSG9zdCAiTVMBuildCBwcm9wZXJ0eSBXaW5kb3dzU2RrRGlyOiIKICAgICAgICAgIG1zYnVpbGQgYnVpbGRcXFNwb29mQ29yZS52Y3hwcm9qIC9wOkNvbmZpZ3VyYXRpb249UmVsZWFzZSAvcDpQbGF0Zm9ybT14NjQgL3A6V2luZG93c1RhcmdldFBsYXRmb3JtVmVyc2lvbj0xMC4wLjI2MTAwLjAgLWdldFByb3BlcnR5OldpbmRvd3NTZGtEaXIKICAgICAgICAgIFdyaXRlLUhvc3QgIk1TQnVpbGQgcHJvcGVydHkgV2luZG93c1RhcmdldFBsYXRmb3JtVmVyc2lvbjoIiBtc2J1aWxkIGJ1aWxkXFxTcG9vZkNvcmUudmN4cHJvaiAvcDpDb25maWd1cmF0aW9uPVJlbGVhc2UgL3A6UGxhdGZvcm09eDY0IC9wOldpbmRvd3NUYXJnZXRQbGF0Zm9ybVZlcnNpb249MTAuMC4yNjEwMC4wIC1nZXRQcm9wZXJ0eTpXaW5kb3dzVGFyZ2V0UGxhdGZvcm1WZXJzaW9uCgogICAgICAtIG5hbWU6IERldGVjdCBXaW5kb3dzIFNESwogICAgICAgIHNoZWxsOiBwd3NoCiAgICAgICAgcnVuOiB8CiAgICAgICAgICAka2l0cyA9ICIke2VudjpQcm9ncmFtRmlsZXMoeDg2KX1cV2luZG93cyBLaXRzXDEwXEluY2x1ZGUiCiAgICAgICAgICAkdiA9IEdldC1DaGlsZEl0ZW0gJGtpdHMgLURpcmVjdG9yeSAtRXJyb3JBY3Rpb24gU2lsZW50bHlDb250aW51ZSB8CiAgICAgICAgICAgICAgIFdoZXJlLU9iamVjdCB7ICRfLk5hbWUgLW1hdGNoICdeMTBcLjBcLlxkK1wuMCQnIH0gfAogICAgICAgICAgICAgICBTb3J0LU9iamVjdCBOYW1lIC1EZXNjZW5kaW5nIHwgU2VsZWN0LU9iamVjdCAtRmlyc3QgMSAtRXhwYW5kUHJvcGVydHkgTmFtZQogICAgICAgICAgaWYgKC1ub3QgJHYpIHsgdGhyb3cgIk5vIFdpbmRvd3MgU0RLIGluc3RhbGxlZCB1bmRlciAka2l0cyIgfQogICAgICAgICAgIlNES19WRVJTSU9OPSR2IiB8IE91dC1GaWxlIC1GaWxlUGF0aCAkZW52OkdJVEhVQl9FTlYgLUFwcGVuZCAtRW5jb2RpbmcgdXRmOAogICAgICAgICAgV3JpdGUtSG9zdCAiZGV0ZWN0ZWQ6ICR2IgoKICAgICAgLSBuYW1lOiBCdWlsZCBSZWxlYXNlIHg2NAogICAgICAgIHNoZWxsOiBwd3NoCiAgICAgICAgcnVuOiB8CiAgICAgICAgICBtc2J1aWxkIGJ1aWxkXFNwb29mUEMuc2xuIC9wOkNvbmZpZ3VyYXRpb249UmVsZWFzZSAvcDpQbGF0Zm9ybT14NjQgL3A6V2luZG93c1RhcmdldFBsYXRmb3JtVmVyc2lvbj0kZW52OlNES19WRVJTSU9OIC9tIC92Om1pbmltYWwKICAgICAgICAgIGZvcmVhY2ggKCRmIGluICdTcG9vZkNvcmUuc3lzJywnU3Bvb2ZQQy5leGUnKSB7CiAgICAgICAgICAgIGlmICgtbm90IChUZXN0LVBhdGggImJ1aWxkXGJpblx4NjRcUmVsZWFzZVwkZiIpKSB7IHRocm93ICIkZiB3YXMgbm90IHByb2R1Y2VkIiB9CiAgICAgICAgICB9CgogICAgICAtIG5hbWU6IEFzc2VtYmxlIHBhY2thZ2UKICAgICAgICBzaGVsbDogcHdzaAogICAgICAgIHJ1bjogfAogICAgICAgICAgTmV3LUl0ZW0gLUl0ZW1UeXBlIERpcmVjdG9yeSAtRm9yY2UgYXJ0aWZhY3RzIHwgT3V0LU51bGwKICAgICAgICAgIENvcHktSXRlbSBidWlsZFxiaW5ceDY0XFJlbGVhc2VcU3Bvb2ZDb3JlLnN5cyBhcnRpZmFjdHNcCiAgICAgICAgICBDb3B5LUl0ZW0gYnVpbGRcYmluXHg2NFxSZWxlYXNlXFNwb29mUEMuZXhlICBhcnRpZmFjdHNcCiAgICAgICAgICBDb3B5LUl0ZW0gc3JjXGRyaXZlclxTcG9vZkNvcmUuaW5mIGFydGlmYWN0c1wKICAgICAgICAgIENvcHktSXRlbSBSRUFETUUubWQgYXJ0aWZhY3RzXFJFQURNRS50eHQKICAgICAgICAgICRyYiA9IEAoCiAgICAgICAgICAgICdAZWNobyBvZmYnLAogICAgICAgICAgICAnbmV0IHNlc3Npb24gPm51bCAyPiYxIHx8IChlY2hvIFJ1biBhcyBhZG1pbmlzdHJhdG9yLiAmIHBhdXNlICYgZXhpdCAvYiAxKScsCiAgICAgICAgICAgICdwbnB1dGlsIC9lbnVtLWRyaXZlcnMnLAogICAgICAgICAgICAnZWNobyBEZWxldGUgdGhlIGVudHJ5IHdob3NlIE9yaWdpbmFsIE5hbWUgaXMgU3Bvb2ZDb3JlLmluZjonLAogICAgICAgICAgICAnZWNobyAgIHBucHV0aWwgL2RlbGV0ZS1kcml2ZXIgb2VtTk4uaW5mIC91bmluc3RhbGwgL2ZvcmNlJywKICAgICAgICAgICAgJ3NjIHN0b3AgU3Bvb2ZDb3JlID5udWwgMj4mMScsCiAgICAgICAgICAgICdzYyBkZWxldGUgU3Bvb2ZDb3JlID5udWwgMj4mMScsCiAgICAgICAgICAgICdiY2RlZGl0IC9zZXQgdGVzdHNpZ25pbmcgb2ZmJywKICAgICAgICAgICAgJ3BhdXNlJwogICAgICAgICAgKQogICAgICAgICAgU2V0LUNvbnRlbnQgLVBhdGggYXJ0aWZhY3RzXHJvbGxiYWNrLmNtZCAtVmFsdWUgJHJiIC1FbmNvZGluZyBhc2NpaQoKICAgICAgLSBuYW1lOiBHZW5lcmF0ZSBjYXRhbG9nCiAgICAgICAgc2hlbGw6IHB3c2gKICAgICAgICBydW46IHwKICAgICAgICAgICR3ZGsgPSAoR2V0LUNoaWxkSXRlbSBidWlsZFxwYWNrYWdlcyAtRGlyZWN0b3J5IC1GaWx0ZXIgJ01pY3Jvc29mdC5XaW5kb3dzLldESy54NjQuKicgfAogICAgICAgICAgICAgICAgICBTZWxlY3QtT2JqZWN0IC1GaXJzdCAxKS5GdWxsTmFtZQogICAgICAgICAgJGluZjJjYXQgPSBKb2luLVBhdGggJHdkayAnY1xiaW5cMTAuMC4yNjEwMC4wXHg4NlxJbmYyQ2F0LmV4ZScKICAgICAgICAgIGlmICgtbm90IChUZXN0LVBhdGggJGluZjJjYXQpKSB7IHRocm93ICJJbmYyQ2F0IG5vdCBmb3VuZDogJGluZjJjYXQiIH0KICAgICAgICAgICYgJGluZjJjYXQgL2RyaXZlcjoiJFBXRFxhcnRpZmFjdHMiIC9vczoxMF9YNjQgL3ZlcmJvc2UKICAgICAgICAgIGlmICgtbm90IChUZXN0LVBhdGggYXJ0aWZhY3RzXFNwb29mQ29yZS5jYXQpKSB7IHRocm93ICdJbmYyQ2F0IHByb2R1Y2VkIG5vIGNhdGFsb2cnIH0KCiAgICAgIC0gbmFtZTogU2lnbgogICAgICAgIHNoZWxsOiBwd3NoCiAgICAgICAgcnVuOiB8CiAgICAgICAgICBpZiAoJGVudjpTSUdOX1BGWF9CNjQpIHsKICAgICAgICAgICAgW0lPLkZpbGVdOjpXcml0ZUFsbEJ5dGVzKCIkUFdEXHNpZ24ucGZ4IiwgW0NvbnZlcnRdOjpGcm9tQmFzZTY0U3RyaW5nKCRlbnY6U0lHTl9QRlhfQjY0KSkKICAgICAgICAgICAgJHRodW1iID0gKEltcG9ydC1QZnhDZXJ0aWZpY2F0ZSAtRmlsZVBhdGggc2lnbi5wZnggLUNlcnRTdG9yZUxvY2F0aW9uIENlcnQ6XEN1cnJlbnRVc2VyXE15IGAKICAgICAgICAgICAgICAgICAgICAgIC1QYXNzd29yZCAoQ29udmVydFRvLVNlY3VyZVN0cmluZyAkZW52OlNJR05fUEZYX1BBU1MgLUFzUGxhaW5UZXh0IC1Gb3JjZSkpLlRodW1icHJpbnQKICAgICAgICAgIH0gZWxzZSB7CiAgICAgICAgICAgICR0aHVtYiA9IChOZXctU2VsZlNpZ25lZENlcnRpZmljYXRlIC1UeXBlIENvZGVTaWduaW5nQ2VydCAtU3ViamVjdCAnQ049U3Bvb2ZQQyBUZXN0IFNpZ25pbmcnIGAKICAgICAgICAgICAgICAgICAgICAgIC1DZXJ0U3RvcmVMb2NhdGlvbiBDZXJ0OlxDdXJyZW50VXNlclxNeSAtSGFzaEFsZ29yaXRobSBTSEEyNTYpLlRodW1icHJpbnQKICAgICAgICAgIH0KICAgICAgICAgIEV4cG9ydC1DZXJ0aWZpY2F0ZSAtQ2VydCAiQ2VydDpcQ3VycmVudFVzZXJcTXlcJHRodW1iIiAtRmlsZVBhdGggYXJ0aWZhY3RzXFNwb29mUEMuY2VyIC1UeXBlIENFUlQgfCBPdXQtTnVsbAoKICAgICAgICAgICRzaWdudG9vbCA9IEdldC1DaGlsZEl0ZW0gIiR7ZW52OlByb2dyYW1GaWxlcyh4ODYpfVxXaW5kb3dzIEtpdHNcMTBcYmluIiAtUmVjdXJzZSAtRmlsdGVyIHNpZ250b29sLmV4ZSB8CiAgICAgICAgICAgICAgICAgICAgICBXaGVyZS1PYmplY3QgeyAkXy5GdWxsTmFtZSAtbGlrZSAnKlx4NjRcc2lnbnRvb2wuZXhlJyB9IHwKICAgICAgICAgICAgICAgICAgICAgIFNlbGVjdC1PYmplY3QgLUZpcnN0IDEgLUV4cGFuZFByb3BlcnR5IEZ1bGxOYW1lCiAgICAgICAgICBpZiAoLW5vdCAkc2lnbnRvb2wpIHsgdGhyb3cgJ3NpZ250b29sIG5vdCBmb3VuZCcgfQoKICAgICAgICAgIGZvcmVhY2ggKCRmIGluICdhcnRpZmFjdHNcU3Bvb2ZDb3JlLnN5cycsJ2FydGlmYWN0c1xTcG9vZkNvcmUuY2F0JywnYXJ0aWZhY3RzXFNwb29mUEMuZXhlJykgewogICAgICAgICAgICAmICRzaWdudG9vbCBzaWduIC9mZCBzaGEyNTYgL3NoYTEgJHRodW1iIC92ICRmCiAgICAgICAgICAgIGlmICgkTEFTVEVYSVRDT0RFIC1uZSAwKSB7IHRocm93ICJzaWduaW5nIGZhaWxlZDogJGYiIH0KICAgICAgICAgIH0KICAgICAgICBlbnY6CiAgICAgICAgICBTSUdOX1BGWF9CNjQ6ICR7eyBzZWNyZXRzLlNJR05fUEZYX0I2NCB9fQogICAgICAgICAgU0lHTl9QRlhfUEFTUzogJHt7IHNlY3JldHMuU0lHTl9QRlhfUEFTUyB9fQoKICAgICAgLSBuYW1lOiBWZXJpZnkgc2lnbmF0dXJlcwogICAgICAgIHNoZWxsOiBwd3NoCiAgICAgICAgcnVuOiB8CiAgICAgICAgICAkY2VyID0gW1N5c3RlbS5TZWN1cml0eS5DcnlwdG9ncmFwaHkuWDUwOUNlcnRpZmljYXRlczpYNTA5Q2VydGlmaWNhdGUyXTo6bmV3KCIkUFdEXGFydGlmYWN0c1xTcG9vZlBDLmNlciIpCiAgICAgICAgICAkZXhwZWN0ZWQgPSAkY2VyLlRodW1icHJpbnQKICAgICAgICAgIGZvcmVhY2ggKCRmIGluICdTcG9vZkNvcmUuc3lzJywnU3Bvb2ZDb3JlLmNhdCcsJ1Nwb29mUEMuZXhlJykgewogICAgICAgICAgICAkcyA9IEdldC1BdXRoZW50aWNvZGVTaWduYXR1cmUgImFydGlmYWN0c1wkZiIKICAgICAgICAgICAgaWYgKCRzLlN0YXR1cyAtZXEgJ05vdFNpZ25lZCcpIHsgdGhyb3cgIiRmIGlzIG5vdCBzaWduZWQiIH0KICAgICAgICAgICAgaWYgKCRzLlNpZ25lckNlcnRpZmljYXRlLlRodW1icHJpbnQgLW5lICRleHBlY3RlZCkgeyB0aHJvdyAiJGYgc2lnbmVkIGJ5IHVuZXhwZWN0ZWQgY2VydCIgfQogICAgICAgICAgfQoKICAgICAgLSBuYW1lOiBTbW9rZSB0ZXN0CiAgICAgICAgc2hlbGw6IHB3c2gKICAgICAgICBydW46IHwKICAgICAgICAgIFB1c2gtTG9jYXRpb24gYXJ0aWZhY3RzCiAgICAgICAgICAuXFNwb29mUEMuZXhlIC0taGVscDsgaWYgKCRMQVNURVhJVENPREUgLW5lIDApIHsgdGhyb3cgJy0taGVscCBmYWlsZWQnIH0KICAgICAgICAgIC5cU3Bvb2ZQQy5leGUgc3RhdHVzOyBpZiAoJExBU1RFWElUQ09ERSAtbmUgMCkgeyB0aHJvdyAnc3RhdHVzIGZhaWxlZCcgfQogICAgICAgICAgUG9wLUxvY2F0aW9uCgogICAgICAtIG5hbWU6IFppcAogICAgICAgIHNoZWxsOiBwd3NoCiAgICAgICAgcnVuOiB8CiAgICAgICAgICAkZmlsZXMgPSAnU3Bvb2ZQQy5leGUnLCdTcG9vZkNvcmUuc3lzJywnU3Bvb2ZDb3JlLmluZicsJ1Nwb29mQ29yZS5jYXQnLCdTcG9vZlBDLmNlcicsJ1JFQURNRS50eHQnLCdyb2xsYmFjay5jbWQnCiAgICAgICAgICBmb3JlYWNoICgkZiBpbiAkZmlsZXMpIHsgaWYgKC1ub3QgKFRlc3QtUGF0aCAiYXJ0aWZhY3RzXCRmIikpIHsgdGhyb3cgIm1pc3NpbmcgJGYiIH0gfQogICAgICAgICAgQ29tcHJlc3MtQXJjaGl2ZSAtUGF0aCAoJGZpbGVzIHwgRm9yRWFjaC1PYmplY3QgeyAiYXJ0aWZhY3RzXCRfIiB9KSAtRGVzdGluYXRpb25QYXRoIFNwb29mUEMteDY0LnppcAoKICAgICAgLSB1c2VzOiBhY3Rpb25zL3VwbG9hZC1hcnRpZmFjdEB2NAogICAgICAgIHdpdGg6IHsgbmFtZTogU3Bvb2ZQQy14NjQsIHBhdGg6IFNwb29mUEMteDY0LnppcCB9CgogICAgICAtIG5hbWU6IFJlbGVhc2UKICAgICAgICBpZjogc3RhcnRzV2l0aChnaXRodWIucmVmLCAncmVmcy90YWdzL3YnKQogICAgICAgIHVzZXM6IHNvZnRwcm9wcy9hY3Rpb24tZ2gtcmVsZWFzZUB2MgogICAgICAgIHdpdGg6CiAgICAgICAgICBmaWxlczogU3Bvb2ZQQy14NjQuemlwCiAgICAgICAgICBnZW5lcmF0ZV9yZWxlYXNlX25vdGVzOiB0cnVlCg==
+name: build
+
+# Собираем драйвер (SpoofCore) и установщик (SpoofPC.exe), подписываем sys, cat
+# и exe, пакуем zip из семи файлов. На теге v* zip уезжает в GitHub Release.
+#
+# Подпись: если в секретах есть SIGN_PFX_B64 (base64 от .pfx) и
+# SIGN_PFX_PASSWORD, используется этот сертификат. Иначе генерируется
+# самоподписанный на раннере, и его .cer кладётся в архив - установщик сам
+# занесёт его в LocalMachine\ROOT и TRUSTED_PUBLISHER на целевой машине.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+    env:
+      CONFIGURATION: Release
+      PLATFORM: x64
+      SIGN_PFX_B64: ${{ secrets.SIGN_PFX_B64 }}
+      SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Setup NuGet
+        uses: NuGet/setup-nuget@v2
+
+      - name: Restore WDK and SDK packages
+        run: nuget restore build/packages.config -PackagesDirectory build/packages
+
+      - name: Detect Windows SDK
+        shell: pwsh
+        run: |
+          $kits = "$env:ProgramFiles(x86)\Windows Kits\10\Include"
+          $v = Get-ChildItem $kits -Directory -ErrorAction SilentlyContinue |
+               Where-Object { $_.Name -match '^10\.0\.\d+\.0$' } |
+               Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty Name
+          if (-not $v) { throw "No Windows SDK installed under $kits" }
+          "SDK_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "detected: $v"
+
+      - name: Build driver and CLI
+        shell: pwsh
+        run: |
+          msbuild build/SpoofPC.sln /p:Configuration=${{ env.CONFIGURATION }} /p:Platform=${{ env.PLATFORM }} /p:WindowsTargetPlatformVersion=$env:SDK_VERSION /m /v:minimal
+
+      - name: Assemble package directory
+        shell: pwsh
+        run: |
+          $stage = "stage"
+          Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Path $stage | Out-Null
+
+          $out = "build/bin/${{ env.PLATFORM }}/${{ env.CONFIGURATION }}"
+          Copy-Item "$out/SpoofCore.sys" $stage -ErrorAction Stop
+          Copy-Item "$out/SpoofPC.exe" $stage -ErrorAction Stop
+          Copy-Item "src/driver/SpoofCore.inf" $stage -ErrorAction Stop
+          Copy-Item "src/usermode/README.txt" $stage -ErrorAction Stop
+          Copy-Item "src/usermode/rollback.cmd" $stage -ErrorAction Stop
+
+          Get-ChildItem $stage | Select-Object Name, Length | Format-Table
+
+      - name: Generate catalog
+        shell: pwsh
+        run: |
+          $candidates = @()
+          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $candidates += Get-ChildItem $kits -Filter Inf2Cat.exe -Recurse -ErrorAction SilentlyContinue
+          $candidates += Get-ChildItem "build/packages" -Filter Inf2Cat.exe -Recurse -ErrorAction SilentlyContinue
+          $inf2cat = $candidates | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $inf2cat) { throw "Inf2Cat.exe not found" }
+          Write-Host "using $($inf2cat.FullName)"
+          & $inf2cat.FullName /os:10_X64,10_GE_X64 /d:stage /v
+          if ($LASTEXITCODE -ne 0) { throw "inf2cat failed with $LASTEXITCODE" }
+
+      - name: Sign sys, cat and exe
+        shell: pwsh
+        run: |
+          $stage = "stage"
+          $pfx = Join-Path $env:RUNNER_TEMP "spoofpc.pfx"
+          $password = $env:SIGN_PFX_PASSWORD
+          if (-not $password) { $password = "SpoofPC-$(New-Guid)" }
+          $secure = ConvertTo-SecureString -String $password -Force -AsPlainText
+
+          if ($env:SIGN_PFX_B64) {
+            Write-Host "signing with SIGN_PFX_B64"
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_B64))
+            $imported = Import-PfxCertificate -FilePath $pfx `
+              -CertStoreLocation Cert:\LocalMachine\My -Password $secure
+            $cert = Get-Item "Cert:\LocalMachine\My\$($imported.Thumbprint)"
+          } else {
+            Write-Host "signing with a self-signed certificate"
+            $cert = New-SelfSignedCertificate -Type CodeSigningCert `
+              -Subject "CN=SpoofPC" -KeyExportPolicy Exportable -KeyLength 2048 `
+              -KeyUsage DigitalSignature -CertStoreLocation Cert:\LocalMachine\My `
+              -NotAfter (Get-Date).AddYears(3) `
+              -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3")
+            Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $secure | Out-Null
+          }
+
+          Export-Certificate -Cert $cert -FilePath "$stage\SpoofCore.cer" -Type CERT | Out-Null
+          Import-Certificate -FilePath "$stage\SpoofCore.cer" `
+            -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Import-Certificate -FilePath "$stage\SpoofCore.cer" `
+            -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+
+          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $signtool = Get-ChildItem $kits -Filter signtool.exe -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+
+          $files = @("$stage\SpoofCore.sys", "$stage\SpoofCore.cat", "$stage\SpoofPC.exe")
+          & $signtool.FullName sign /fd SHA256 /f $pfx /p $password `
+            /tr "http://timestamp.digicert.com" /td SHA256 $files
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed with $LASTEXITCODE" }
+
+          foreach ($file in $files) {
+            $status = (Get-AuthenticodeSignature $file).Status
+            Write-Host "$file -> $status"
+            if ($status -ne "Valid" -and $status -ne "NotSupported") {
+              throw "signature not valid: $file ($status)"
+            }
+          }
+
+      - name: Smoke test CLI
+        shell: pwsh
+        run: |
+          & "stage\SpoofPC.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw "SpoofPC.exe --help returned $LASTEXITCODE" }
+          & "stage\SpoofPC.exe" status
+          if ($LASTEXITCODE -ne 0) { throw "SpoofPC.exe status returned $LASTEXITCODE" }
+
+      - name: Zip release
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "stage\*" -DestinationPath "SpoofPC-x64.zip" -Force
+          $zip = Get-Item "SpoofPC-x64.zip"
+          Write-Host "$($zip.Name): $($zip.Length) bytes"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $entries = [IO.Compression.ZipFile]::OpenRead($zip.FullName).Entries.FullName
+          $entries | Sort-Object | ForEach-Object { Write-Host "  $_" }
+          if ($entries.Count -ne 7) { throw "expected 7 files in the archive, got $($entries.Count)" }
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpoofPC-x64
+          path: SpoofPC-x64.zip
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: SpoofPC-x64.zip
+          generate_release_notes: true
+          fail_on_unmatched_files: true
