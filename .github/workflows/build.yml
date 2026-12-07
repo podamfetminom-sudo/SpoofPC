@@ -63,9 +63,10 @@ jobs:
         shell: pwsh
         run: |
           if (Test-Path build.log) {
-            $lines = Get-Content build.log
-            $idx = ($lines | Select-String -Pattern 'ApiValidator' | Select-Object -Last 1).LineNumber
-            if ($idx) { $start = [Math]::Max(0, $idx-20); $end = [Math]::Min($lines.Count-1, $idx+60); $lines[$start..$end] | Out-File -FilePath build-error.txt -Encoding utf8 } else { $lines | Select-Object -Last 60 | Out-File -FilePath build-error.txt -Encoding utf8 }
+            $av = "build\packages\Microsoft.Windows.WDK.x64.10.0.26100.6584\c\bin\10.0.26100.0\x86\ApiValidator.exe"
+            $args = @("-DriverPackagePath:build\bin\x64\Release\SpoofCore.sys","-SupportedApiXmlFiles:build\packages\Microsoft.Windows.WDK.x64.10.0.26100.6584\c\build\10.0.26100.0\universalDDIs\x64\UniversalDDIs.xml","-ModuleWhiteListXmlFiles:build\packages\Microsoft.Windows.WDK.x64.10.0.26100.6584\c\build\10.0.26100.0\universalDDIs\x64\ModuleWhiteList.xml","-ApiExtractorExePath:build\packages\Microsoft.Windows.WDK.x64.10.0.26100.6584\c\bin\10.0.26100.0\x86")
+            & $av @args *>&1 | Out-File -FilePath build-error.txt -Encoding utf8
+            if (-not (Test-Path build-error.txt)) { "no output" | Out-File build-error.txt }
           } else {
             "no build.log" | Out-File -FilePath build-error.txt -Encoding utf8
           }
