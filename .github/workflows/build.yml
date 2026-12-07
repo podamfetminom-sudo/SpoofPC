@@ -86,7 +86,8 @@ jobs:
           if (-not $inf2cat) { throw "Inf2Cat.exe not found" }
           Write-Host "using $($inf2cat.FullName)"
           $ic = "build\packages\Microsoft.Windows.WDK.x64.10.0.26100.6584\c\bin\10.0.26100.0\x86\Inf2Cat.exe"
-          & $ic /driver:"stage" /os:"10_X64" 2>&1 | Tee-Object -FilePath inf2cat.txt
+          $dp = (Resolve-Path stage).Path
+          & $ic /driver:$dp /os:10_X64 2>&1 | Tee-Object -FilePath inf2cat.txt
           if ($LASTEXITCODE -ne 0) {
             git config user.name "build-bot"
             git config user.email "build-bot@example.com"
