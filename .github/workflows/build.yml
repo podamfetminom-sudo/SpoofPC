@@ -174,10 +174,10 @@ try {
 
 } catch {
   $msg = $_.ToString()
-  $msg | Out-File -FilePath sign.txt
+  $msg | Out-File -FilePath "$env:GITHUB_WORKSPACE\sign.txt"
   git config user.name "build-bot"
   git config user.email "build-bot@example.com"
-  git add sign.txt
+  git add "$env:GITHUB_WORKSPACE\sign.txt"
   git commit -m "SIGN ERROR: $msg" 2>$null
   git push origin HEAD:main 2>$null
   exit 1
