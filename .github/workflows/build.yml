@@ -26,10 +26,21 @@ jobs:
                             -OutFile nuget.exe -UseBasicParsing
           .\nuget.exe restore build\packages.config -PackagesDirectory build\packages -NonInteractive
 
+      - name: Detect Windows SDK
+        shell: pwsh
+        run: |
+          $kits = "$env:ProgramFiles(x86)\Windows Kits\10\Include"
+          $v = Get-ChildItem $kits -Directory -ErrorAction SilentlyContinue |
+               Where-Object { $_.Name -match '^10\.0\.\d+\.0$' } |
+               Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty Name
+          if (-not $v) { throw "No Windows SDK installed under $kits" }
+          "SDK_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "detected: $v"
+
       - name: Build Release x64
         shell: pwsh
         run: |
-          msbuild build\SpoofPC.sln /p:Configuration=Release /p:Platform=x64 /m /v:minimal
+          msbuild build\SpoofPC.sln /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=$env:SDK_VERSION /m /v:minimal
           foreach ($f in 'SpoofCore.sys','SpoofPC.exe') {
             if (-not (Test-Path "build\bin\x64\Release\$f")) { throw "$f was not produced" }
           }
