@@ -11,6 +11,7 @@
 #define SPOOF_CTL_DEVICE          L"\\Device\\SpoofCoreCtl"
 #define SPOOF_CTL_LINK            L"\\DosDevices\\SpoofCoreCtl"
 #define SPOOF_CTL_WIN32           L"\\\\.\\SpoofCoreCtl"
+#define SPOOF_PROTOCOL_VERSION    1
 #define SPOOF_PROFILE_VERSION     1
 #define SPOOF_IMAGE_MAX           48
 #define SPOOF_SERIAL_MAX          40
@@ -24,6 +25,7 @@
 #define SPOOF_IOCTL_GET_STATS     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x804, METHOD_BUFFERED, FILE_READ_ACCESS)
 
 typedef struct _SPOOF_EVENT_QUERY {
+    ULONG Version;
     LONGLONG SinceSequence;
     ULONG Capacity;
     ULONG Reserved;
@@ -61,9 +63,13 @@ typedef struct _SPOOF_EVENT {
     UCHAR Source;
     UCHAR Action;
     UCHAR ImageChars;
+    UCHAR RequestorKnown;
+    USHORT Reserved;
     WCHAR Image[SPOOF_IMAGE_MAX];
     CHAR Original[SPOOF_SERIAL_MAX];
     CHAR Applied[SPOOF_SERIAL_MAX];
+    NTSTATUS Status;
+    ULONG_PTR Information;
 } SPOOF_EVENT, *PSPOOF_EVENT;
 
 typedef struct _SPOOF_STATS {
