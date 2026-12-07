@@ -146,7 +146,9 @@ jobs:
           Import-Certificate -FilePath "$stage\SpoofCore.cer" `
             -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
 
-          $all = Get-ChildItem "$env:ProgramFiles(x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue
+          $roots = @("$env:ProgramFiles\Windows Kits", "$env:ProgramFiles(x86)\Windows Kits", "$env:ProgramFiles\Microsoft SDKs", "$env:ProgramFiles(x86)\Microsoft SDKs")
+          $all = @()
+          foreach ($r in $roots) { if (Test-Path $r) { $all += Get-ChildItem $r -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue } }
           $all | Select-Object -ExpandProperty FullName | Out-File -FilePath "$env:GITHUB_WORKSPACE\signtool-paths.txt"
           $signtool = $all | Where-Object { $_.FullName -like '*\x64\signtool.exe' } | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
           if (-not $signtool) { throw "signtool not found in Windows SDK" }
