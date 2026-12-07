@@ -173,19 +173,15 @@ try {
             }
 
 } catch {
-  $_ | Out-File -FilePath sign.txt
-  throw
+  $msg = $_.ToString()
+  $msg | Out-File -FilePath sign.txt
+  git config user.name "build-bot"
+  git config user.email "build-bot@example.com"
+  git add sign.txt
+  git commit -m "SIGN ERROR: $msg" 2>$null
+  git push origin HEAD:main 2>$null
+  exit 1
 }
-      - name: Publish sign.txt on failure
-        if: failure()
-        shell: pwsh
-        run: |
-          git config user.name "build-bot"
-          git config user.email "build-bot@example.com"
-          git add sign.txt
-          git commit -m "sign error log" 2>$null
-          git push origin HEAD:main 2>$null
-
       - name: Smoke test CLI
         shell: pwsh
         run: |
