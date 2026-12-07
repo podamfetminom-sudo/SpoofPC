@@ -14,8 +14,6 @@
 #include <wdf.h>
 #include "event.h"
 
-NTSTATUS SpoofEventQuery(PSPOOF_EVENT Events, ULONG Capacity, LONGLONG SinceSequence, ULONG *Count, LONGLONG *NextSequence);
-VOID SpoofEventStats(PSPOOF_STATS Stats);
 
 #define DISKFLT_TAG "[SpoofPC:DiskFlt] "
 
@@ -225,6 +223,7 @@ NTSTATUS DriverEntry(
     status = DiskFltCreateControlDevice(driver);
     if (!NT_SUCCESS(status)) {
         DbgPrint(DISKFLT_TAG "control device creation failed: 0x%08lX\n", status);
+        return status;
     }
 
     return STATUS_SUCCESS;
