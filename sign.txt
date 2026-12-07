@@ -1,0 +1,35 @@
+**********************
+PowerShell transcript start
+Start time: 20261207174826
+Username: runnervmoglh7\runneradmin
+RunAs User: runnervmoglh7\runneradmin
+Configuration Name: 
+Machine: runnervmoglh7 (Microsoft Windows NT 10.0.20348.0)
+Host Application: C:\Program Files\PowerShell\7\pwsh.dll -command . 'D:\a\_temp\05798155-a0ca-43ce-8bd5-d3beb076900a.ps1'
+Process ID: 6892
+PSVersion: 7.6.10
+PSEdition: Core
+GitCommitId: 7.6.10
+OS: Microsoft Windows 10.0.20348
+Platform: Win32NT
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1, 6.0, 7.0
+PSRemotingProtocolVersion: 2.4
+SerializationVersion: 1.1.0.1
+WSManStackVersion: 3.0
+**********************
+Transcript started, output file is D:\a\SpoofPC\SpoofPC\sign.txt
+signing with a self-signed certificate
+PS>TerminatingError(): "signtool not found in Windows SDK"
+>> TerminatingError(): "signtool not found in Windows SDK"
+Exception: D:\a\_temp\05798155-a0ca-43ce-8bd5-d3beb076900a.ps1:35
+Line |
+  35 |  if (-not $signtool) { throw "signtool not found in Windows SDK" }
+     |                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     | signtool not found in Windows SDK
+
+PS>$global:?
+False
+**********************
+PowerShell transcript end
+End time: 20261207174827
+**********************
