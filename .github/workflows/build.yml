@@ -85,8 +85,18 @@ jobs:
           $inf2cat = $candidates | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $inf2cat) { throw "Inf2Cat.exe not found" }
           Write-Host "using $($inf2cat.FullName)"
-          & $inf2cat.FullName /os:10_X64,10_GE_X64 /d:stage /v
+          & $inf2cat.FullName /os:10_X64,10_GE_X64 /d:stage /v *>&1 | Tee-Object -FilePath inf2cat.log
           if ($LASTEXITCODE -ne 0) { throw "inf2cat failed with $LASTEXITCODE" }
+
+      - name: Publish inf2cat log on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          git config user.name "build-bot"
+          git config user.email "build-bot@example.com"
+          git add inf2cat.log
+          git commit -m "inf2cat error log" || exit 0
+          git push origin HEAD:main
 
       - name: Sign sys, cat and exe
         shell: pwsh
