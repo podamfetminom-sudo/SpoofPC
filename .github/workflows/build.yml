@@ -118,14 +118,14 @@ jobs:
           Import-Certificate -FilePath "$stage\SpoofCore.cer" `
             -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
 
-          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
-          $signtool = Get-ChildItem $kits -Filter signtool.exe -Recurse -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -match '\\x64\\' } |
-            Sort-Object FullName -Descending | Select-Object -First 1
-          if (-not $signtool) { throw "signtool.exe not found" }
+          $signtool = Get-ChildItem "$env:ProgramFiles(x86)\Windows Kits\10\bin" `
+            -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like '*\x64\signtool.exe' } |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) { throw "signtool not found in Windows SDK" }
 
           $files = @("$stage\SpoofCore.sys", "$stage\SpoofCore.cat", "$stage\SpoofPC.exe")
-          & $signtool.FullName sign /fd SHA256 /f $pfx /p $password `
+          & $signtool sign /fd SHA256 /f $pfx /p $password `
             /tr "http://timestamp.digicert.com" /td SHA256 $files
           if ($LASTEXITCODE -ne 0) { throw "signtool failed with $LASTEXITCODE" }
 
