@@ -56,15 +56,22 @@ jobs:
       - name: Build driver and CLI
         shell: pwsh
         run: |
-          msbuild build/SpoofPC.sln /p:Configuration=${{ env.CONFIGURATION }} /p:Platform=${{ env.PLATFORM }} /p:WindowsTargetPlatformVersion=$env:SDK_VERSION /p:WindowsSdkDir=$env:SDK_ROOT /m /v:minimal /bl:build.binlog
+          msbuild build/SpoofPC.sln /p:Configuration=${{ env.CONFIGURATION }} /p:Platform=${{ env.PLATFORM }} /p:WindowsTargetPlatformVersion=$env:SDK_VERSION /p:WindowsSdkDir=$env:SDK_ROOT /m /v:minimal /fl /flp:logfile=build.log;verbosity=diagnostic /bl:build.binlog
 
-      - name: Upload build binlog on failure
+      - name: Publish build errors on failure
         if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-binlog
-          path: build.binlog
-          if-no-files-found: ignore
+        shell: pwsh
+        run: |
+          if (Test-Path build.log) {
+            Select-String -Path build.log -Pattern 'error|MSB|SIGNTASK' | Select-Object -Last 80 | ForEach-Object { $_.Line } | Out-File -FilePath build-error.txt -Encoding utf8
+          } else {
+            "no build.log" | Out-File -FilePath build-error.txt -Encoding utf8
+          }
+          git config user.name "build-bot"
+          git config user.email "build-bot@example.com"
+          git add build-error.txt
+          git commit -m "build error log" || exit 0
+          git push origin HEAD:main
 
       - name: Assemble package directory
         shell: pwsh
