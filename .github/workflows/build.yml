@@ -56,7 +56,15 @@ jobs:
       - name: Build driver and CLI
         shell: pwsh
         run: |
-          msbuild build/SpoofPC.sln /p:Configuration=${{ env.CONFIGURATION }} /p:Platform=${{ env.PLATFORM }} /p:WindowsTargetPlatformVersion=$env:SDK_VERSION /p:WindowsSdkDir=$env:SDK_ROOT /m /v:minimal
+          msbuild build/SpoofPC.sln /p:Configuration=${{ env.CONFIGURATION }} /p:Platform=${{ env.PLATFORM }} /p:WindowsTargetPlatformVersion=$env:SDK_VERSION /p:WindowsSdkDir=$env:SDK_ROOT /m /v:minimal /bl:build.binlog
+
+      - name: Upload build binlog on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-binlog
+          path: build.binlog
+          if-no-files-found: ignore
 
       - name: Assemble package directory
         shell: pwsh
