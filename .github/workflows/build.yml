@@ -85,7 +85,7 @@ jobs:
           $inf2cat = $candidates | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $inf2cat) { throw "Inf2Cat.exe not found" }
           Write-Host "using $($inf2cat.FullName)"
-          & $inf2cat.FullName /driver:stage /os:10_X64,10_GE_X64 /v *>&1 | Tee-Object -FilePath inf2cat.txt
+          & $inf2cat.FullName /? *>&1 | Tee-Object -FilePath inf2cat.txt
           if ($LASTEXITCODE -ne 0) {
             git config user.name "build-bot"
             git config user.email "build-bot@example.com"
