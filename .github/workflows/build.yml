@@ -153,8 +153,15 @@ jobs:
 
           $files = @("$stage\SpoofCore.sys", "$stage\SpoofCore.cat", "$stage\SpoofPC.exe")
           & $signtool sign /fd SHA256 /f $pfx /p $password `
-            /tr "http://timestamp.digicert.com" /td SHA256 $files
-          if ($LASTEXITCODE -ne 0) { throw "signtool failed with $LASTEXITCODE" }
+            /tr "http://timestamp.digicert.com" /td SHA256 $files 2>&1 | Tee-Object -FilePath sign.txt
+          if ($LASTEXITCODE -ne 0) {
+            git config user.name "build-bot"
+            git config user.email "build-bot@example.com"
+            git add sign.txt
+            git commit -m "signtool error log" 2>$null
+            git push origin HEAD:main 2>$null
+            throw "signtool failed with $LASTEXITCODE"
+          }
 
           foreach ($file in $files) {
             $status = (Get-AuthenticodeSignature $file).Status
