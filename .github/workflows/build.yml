@@ -146,10 +146,9 @@ jobs:
           Import-Certificate -FilePath "$stage\SpoofCore.cer" `
             -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
 
-          $signtool = Get-ChildItem "$env:ProgramFiles(x86)\Windows Kits\10\bin" `
-            -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -like '*\x64\signtool.exe' } |
-            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          $all = Get-ChildItem "$env:ProgramFiles(x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue
+          $all | Select-Object -ExpandProperty FullName | Out-File -FilePath "$env:GITHUB_WORKSPACE\signtool-paths.txt"
+          $signtool = $all | Where-Object { $_.FullName -like '*\x64\signtool.exe' } | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
           if (-not $signtool) { throw "signtool not found in Windows SDK" }
 
           $files = @("$stage\SpoofCore.sys", "$stage\SpoofCore.cat", "$stage\SpoofPC.exe")
@@ -171,7 +170,7 @@ jobs:
         run: |
           git config user.name "build-bot"
           git config user.email "build-bot@example.com"
-          git add sign.txt
+          git add sign.txt signtool-paths.txt
           git commit -m "sign transcript" 2>$null
           git push origin HEAD:main 2>$null
 
