@@ -10,7 +10,7 @@
     <ProjectGuid>{6C1F4A82-3D77-4E1B-9C5A-2E8B7F0D4A13}</ProjectGuid>
     <RootNamespace>SpoofCore</RootNamespace>
     <ProjectName>SpoofCore</ProjectName>
-    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
     <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
     <Platform Condition="'$(Platform)' == ''">x64</Platform>
     <KMDF_VERSION_MAJOR>1</KMDF_VERSION_MAJOR>
