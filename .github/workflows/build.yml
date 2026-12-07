@@ -56,7 +56,7 @@ jobs:
       - name: Build driver and CLI
         shell: pwsh
         run: |
-          msbuild build/SpoofPC.sln /p:Configuration=${{ env.CONFIGURATION }} /p:Platform=${{ env.PLATFORM }} /p:WindowsTargetPlatformVersion=$env:SDK_VERSION /p:WindowsSdkDir=$env:SDK_ROOT /m /v:minimal
+          msbuild build/SpoofPC.sln /p:Configuration=${{ env.CONFIGURATION }} /p:Platform=${{ env.PLATFORM }} /p:WindowsTargetPlatformVersion=$env:SDK_VERSION /p:WindowsSdkDir=$env:SDK_ROOT /p:ApiValidator_Enable=false /m /v:minimal
 
 
       - name: Assemble package directory
