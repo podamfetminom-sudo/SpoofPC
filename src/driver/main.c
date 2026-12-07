@@ -12,6 +12,10 @@
 
 #include <ntddk.h>
 #include <wdf.h>
+#include "identity.h"
+
+NTSTATUS SpoofEventQuery(PSPOOF_EVENT Events, ULONG Capacity, LONGLONG SinceSequence, ULONG *Count, LONGLONG *NextSequence);
+VOID SpoofEventStats(PSPOOF_STATS Stats);
 
 #define DISKFLT_TAG "[SpoofPC:DiskFlt] "
 
@@ -54,39 +58,66 @@ static VOID DiskFltEvtControlDeviceControl(
     _In_ size_t InputBufferLength,
     _In_ ULONG IoControlCode)
 {
-    PVOID outputBuffer = NULL;
-    size_t outputUsed = 0;
-    PDISKFLT_STATS stats;
-    NTSTATUS status;
+    PVOID buffer = NULL;
+    size_t used = 0;
+    NTSTATUS status = STATUS_INVALID_DEVICE_REQUEST;
+    size_t information = 0;
 
     UNREFERENCED_PARAMETER(Queue);
-    UNREFERENCED_PARAMETER(InputBufferLength);
 
-    if (IoControlCode != IOCTL_DISKFLT_QUERY_STATS) {
-        WdfRequestComplete(Request, STATUS_INVALID_DEVICE_REQUEST);
-        return;
+    switch (IoControlCode) {
+    case SPOOF_IOCTL_QUERY_EVENTS: {
+        PSPOOF_EVENT_QUERY query = NULL;
+        ULONG capacity;
+        ULONG count = 0;
+        LONGLONG nextSequence = 0;
+
+        if (InputBufferLength < sizeof(*query) ||
+            OutputBufferLength < sizeof(SPOOF_EVENT)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        status = WdfRequestRetrieveInputBuffer(Request, sizeof(*query),
+                                               &buffer, &used);
+        if (!NT_SUCCESS(status)) {
+            break;
+        }
+        query = (PSPOOF_EVENT_QUERY)buffer;
+        capacity = (ULONG)(OutputBufferLength / sizeof(SPOOF_EVENT));
+        if (query->Capacity != 0 && query->Capacity < capacity) {
+            capacity = query->Capacity;
+        }
+        status = WdfRequestRetrieveOutputBuffer(Request,
+                                                 capacity * sizeof(SPOOF_EVENT),
+                                                 &buffer, &used);
+        if (!NT_SUCCESS(status)) {
+            break;
+        }
+        status = SpoofEventQuery((PSPOOF_EVENT)buffer, capacity,
+                                 query->SinceSequence, &count, &nextSequence);
+        if (NT_SUCCESS(status)) {
+            information = count * sizeof(SPOOF_EVENT);
+        }
+        break;
     }
-    if (OutputBufferLength < sizeof(DISKFLT_STATS)) {
-        WdfRequestComplete(Request, STATUS_BUFFER_TOO_SMALL);
-        return;
+    case SPOOF_IOCTL_GET_STATS:
+        if (OutputBufferLength < sizeof(SPOOF_STATS)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        status = WdfRequestRetrieveOutputBuffer(Request, sizeof(SPOOF_STATS),
+                                                &buffer, &used);
+        if (NT_SUCCESS(status)) {
+            SpoofEventStats((PSPOOF_STATS)buffer);
+            information = sizeof(SPOOF_STATS);
+        }
+        break;
+    default:
+        status = STATUS_INVALID_DEVICE_REQUEST;
+        break;
     }
 
-    status = WdfRequestRetrieveOutputBuffer(Request,
-                                            sizeof(DISKFLT_STATS),
-                                            &outputBuffer,
-                                            &outputUsed);
-    if (!NT_SUCCESS(status) || outputBuffer == NULL) {
-        WdfRequestComplete(Request, status);
-        return;
-    }
-
-    stats = (PDISKFLT_STATS)outputBuffer;
-    stats->StorageQuery = 0;
-    stats->AtaPassThrough = 0;
-    stats->Other = 0;
-    DiskFltGlobalStats(&stats->StorageQuery, &stats->AtaPassThrough, &stats->Other);
-
-    WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, sizeof(DISKFLT_STATS));
+    WdfRequestCompleteWithInformation(Request, status, information);
 }
 
 static NTSTATUS DiskFltCreateControlDevice(
