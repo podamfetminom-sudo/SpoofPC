@@ -15,6 +15,9 @@
 #include <wdf.h>
 #include <ntddstor.h>
 #include <ntddscsi.h>
+#include "identity.h"
+
+VOID SpoofEventPublish(ULONG Source, ULONG IoControlCode, ULONG DeviceNumber);
 
 #define DISKFLT_TAG "[SpoofPC:DiskFlt] "
 
@@ -552,6 +555,15 @@ static VOID DiskFltEvtIoInternalDeviceControl(
 {
     PDISKFLT_DEVICE_CONTEXT context =
         DiskFltGetDeviceContext(WdfIoQueueGetDevice(Queue));
+    ULONG eventSource = SpoofSourceOther;
+
+    if (IoControlCode == IOCTL_STORAGE_QUERY_PROPERTY) {
+        eventSource = SpoofSourceProperty;
+    } else if (IoControlCode == IOCTL_ATA_PASS_THROUGH ||
+               IoControlCode == IOCTL_ATA_PASS_THROUGH_DIRECT) {
+        eventSource = SpoofSourceAta;
+    }
+    SpoofEventPublish(eventSource, IoControlCode, 0);
 
     UNREFERENCED_PARAMETER(OutputBufferLength);
     UNREFERENCED_PARAMETER(InputBufferLength);
