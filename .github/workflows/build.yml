@@ -43,7 +43,7 @@ jobs:
       - name: Detect Windows SDK
         shell: pwsh
         run: |
-          $sdkRoot = "${env:ProgramFiles(x86)}\Windows Kits\10"
+          $sdkRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\"
           $kits = "$sdkRoot\Include"
           $v = Get-ChildItem $kits -Directory -ErrorAction SilentlyContinue |
                Where-Object { $_.Name -match '^10\.0\.\d+\.0$' } |
