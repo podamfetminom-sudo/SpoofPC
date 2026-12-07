@@ -92,11 +92,16 @@ jobs:
         if: failure()
         shell: pwsh
         run: |
-          git config user.name "build-bot"
-          git config user.email "build-bot@example.com"
-          git add inf2cat.log
-          git commit -m "inf2cat error log" || exit 0
-          git push origin HEAD:main
+          try {
+            if (Test-Path inf2cat.log) { Get-Content inf2cat.log }
+            git config user.name "build-bot"
+            git config user.email "build-bot@example.com"
+            git add inf2cat.log
+            git commit -m "inf2cat error log" || Write-Host "nothing to commit"
+            git push origin HEAD:main
+          } catch {
+            Write-Host "PUBLISH ERROR: $_"
+          }
 
       - name: Sign sys, cat and exe
         shell: pwsh
