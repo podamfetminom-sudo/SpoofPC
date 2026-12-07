@@ -15,6 +15,7 @@ static void SpoofUsage(void)
     LOG_INFO(L"  SpoofPC.exe install             установить фильтр");
     LOG_INFO(L"  SpoofPC.exe uninstall           удалить фильтр и сертификат");
     LOG_INFO(L"  SpoofPC.exe status              показать текущее состояние");
+    LOG_INFO(L"  SpoofPC.exe events              прочитать события фильтра");
     LOG_INFO(L"  SpoofPC.exe testsigning on      включить тестовый режим");
     LOG_INFO(L"  SpoofPC.exe testsigning off     выключить тестовый режим");
     LOG_INFO(L"  SpoofPC.exe --help              эта справка");
@@ -141,6 +142,8 @@ int wmain(int argc, wchar_t **argv)
         result = SpoofCommandInstall(exeDir) ? 0 : 1;
     } else if (_wcsicmp(argv[1], L"uninstall") == 0) {
         result = SpoofCommandUninstall(exeDir) ? 0 : 1;
+    } else if (_wcsicmp(argv[1], L"events") == 0) {
+        result = SpoofEventsPrint() ? 0 : 1;
     } else if (_wcsicmp(argv[1], L"status") == 0) {
         result = SpoofCommandStatus(exeDir) ? 0 : 1;
     } else if (_wcsicmp(argv[1], L"testsigning") == 0) {
