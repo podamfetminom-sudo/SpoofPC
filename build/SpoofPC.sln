@@ -4,6 +4,8 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "SpoofCore", "SpoofCore.vcxproj", "{6C1F4A82-3D77-4E1B-9C5A-2E8B7F0D4A13}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "SpoofCLI", "SpoofCLI.vcxproj", "{1D9F3C6A-2B84-4E57-9A31-6C05D8E7B2F4}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Release|x64 = Release|x64
@@ -11,6 +13,8 @@ Global
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
 		{6C1F4A82-3D77-4E1B-9C5A-2E8B7F0D4A13}.Release|x64.ActiveCfg = Release|x64
 		{6C1F4A82-3D77-4E1B-9C5A-2E8B7F0D4A13}.Release|x64.Build.0 = Release|x64
+		{1D9F3C6A-2B84-4E57-9A31-6C05D8E7B2F4}.Release|x64.ActiveCfg = Release|x64
+		{1D9F3C6A-2B84-4E57-9A31-6C05D8E7B2F4}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
