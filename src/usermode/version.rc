@@ -1,0 +1,34 @@
+// ---------------------------------------------------------------------------
+// version.rc - version-ресурс SpoofPC.exe.
+// ---------------------------------------------------------------------------
+
+#include <windows.h>
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     1,0,0,0
+PRODUCTVERSION  1,0,0,0
+FILEFLAGSMASK   0x3fL
+FILEFLAGS       0x0L
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName",      "SpoofPC"
+            VALUE "FileDescription",  "SpoofPC DiskDrive filter installer"
+            VALUE "FileVersion",      "1.0.0.0"
+            VALUE "InternalName",     "SpoofPC"
+            VALUE "LegalCopyright",   "SpoofPC"
+            VALUE "OriginalFilename", "SpoofPC.exe"
+            VALUE "ProductName",      "SpoofPC"
+            VALUE "ProductVersion",   "1.0.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
