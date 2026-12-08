@@ -53,13 +53,15 @@ NTSTATUS SpoofEventQuery(
     ULONG Capacity,
     LONGLONG SinceSequence,
     ULONG *Count,
-    LONGLONG *NextSequence)
+    LONGLONG *NextSequence,
+    LONGLONG *FirstSequence,
+    ULONG *HistoryLost)
 {
     KIRQL irql;
     LONGLONG first;
     LONGLONG sequence;
 
-    if (Events == NULL || Count == NULL || NextSequence == NULL || Capacity == 0) {
+    if (Events == NULL || Count == NULL || NextSequence == NULL || FirstSequence == NULL || HistoryLost == NULL || Capacity == 0) {
         return STATUS_INVALID_PARAMETER;
     }
     KeAcquireSpinLock(&SpoofEventLock, &irql);
@@ -67,6 +69,8 @@ NTSTATUS SpoofEventQuery(
     *NextSequence = SpoofNextSequence;
     first = SpoofNextSequence - SPOOF_RING_CAPACITY + 1;
     if (first < 1) first = 1;
+    *FirstSequence = first;
+    *HistoryLost = (SinceSequence > 0 && SinceSequence < first - 1) ? 1 : 0;
     for (sequence = first; sequence <= SpoofNextSequence && *Count < Capacity; sequence++) {
         if (sequence <= SinceSequence) continue;
         Events[*Count] = SpoofEventRing[(ULONG)((sequence - 1) % SPOOF_RING_CAPACITY)];
