@@ -50,6 +50,7 @@
   <ItemGroup>
     <ClCompile Include="..\src\usermode\main.c" />
     <ClCompile Include="..\src\usermode\profile.c" />
+    <ClCompile Include="..\src\usermode\dump.c" />
     <ClCompile Include="..\src\usermode\install.c" />
     <ClCompile Include="..\src\usermode\cert.c" />
     <ClCompile Include="..\src\usermode\proc.c" />

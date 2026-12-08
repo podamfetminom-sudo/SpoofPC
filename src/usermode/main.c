@@ -21,6 +21,7 @@ static void SpoofUsage(void)
     LOG_INFO(L"  SpoofPC.exe profile off         выключить подмену серийника");
     LOG_INFO(L"  SpoofPC.exe events              последние события драйвера");
     LOG_INFO(L"  SpoofPC.exe events clear        очистить журнал событий");
+    LOG_INFO(L"  SpoofPC.exe dump                сырые ответы: дескриптор, DUID, VPD 0x80/0x83");
     LOG_INFO(L"  SpoofPC.exe testsigning on      включить тестовый режим");
     LOG_INFO(L"  SpoofPC.exe testsigning off     выключить тестовый режим");
     LOG_INFO(L"  SpoofPC.exe --help              эта справка");
@@ -153,6 +154,8 @@ int wmain(int argc, wchar_t **argv)
         result = SpoofCommandProfile(argc, argv) ? 0 : 1;
     } else if (_wcsicmp(argv[1], L"events") == 0) {
         result = SpoofCommandEvents(argc, argv) ? 0 : 1;
+    } else if (_wcsicmp(argv[1], L"dump") == 0) {
+        result = SpoofCommandDump(argc, argv) ? 0 : 1;
     } else if (_wcsicmp(argv[1], L"testsigning") == 0) {
         if (argc < 3) {
             LOG_ERROR(L"testsigning требует on или off");

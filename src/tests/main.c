@@ -305,12 +305,13 @@ static void TestUniqueIdChain(void)
           "32 идентификатора - цепочка влезает в потолок");
 }
 
-// STORAGE_DEVICE_ID_DESCRIPTOR с настоящим T10 vendor id (24 байта: 8 байт
-// вендора и 16 байт идентификатора) и бинарным EUI64 следом.
-static ULONG BuildVendorIdDescriptor(UCHAR *Buffer, ULONG Offset)
+// STORAGE_DEVICE_ID_DESCRIPTOR с настоящим T10 vendor id (8 байт вендора и
+// IdentifierSize - 8 байт идентификатора) и бинарным EUI64 следом.
+static ULONG BuildVendorIdDescriptorSized(UCHAR *Buffer, ULONG Offset,
+                                        ULONG IdentifierSize)
 {
     ULONG first = Offset + DISKFLT_IDS_DESC_HEADER;
-    ULONG vendorSize = DISKFLT_IDS_IDENT_HEADER + 24;
+    ULONG vendorSize = DISKFLT_IDS_IDENT_HEADER + IdentifierSize;
     ULONG second = first + vendorSize;
     ULONG end = second + DISKFLT_IDS_IDENT_HEADER + 8;
 
@@ -321,9 +322,10 @@ static ULONG BuildVendorIdDescriptor(UCHAR *Buffer, ULONG Offset)
 
     PutUlong(Buffer + first, 1);                    // CodeSet = Ascii
     PutUlong(Buffer + first + 4, 1);                // Type = VendorId (T10)
-    PutUshort(Buffer + first + 8, 24);              // IdentifierSize
+    PutUshort(Buffer + first + 8, IdentifierSize);  // IdentifierSize
     PutUshort(Buffer + first + 10, vendorSize);     // NextOffset
-    memcpy(Buffer + first + DISKFLT_IDS_IDENT_HEADER, "ATA     WDC WD10EZEX-08W", 24);
+    memcpy(Buffer + first + DISKFLT_IDS_IDENT_HEADER, "ATA     WDC WD10EZEX-08W",
+           (IdentifierSize < 24) ? IdentifierSize : 24);
 
     PutUlong(Buffer + second, 1);                   // CodeSet = Binary
     PutUlong(Buffer + second + 4, 2);               // Type = EUI64
@@ -332,6 +334,11 @@ static ULONG BuildVendorIdDescriptor(UCHAR *Buffer, ULONG Offset)
     memcpy(Buffer + second + DISKFLT_IDS_IDENT_HEADER,
            "\x00\x26\xB7\x38\x1A\xC6\xB0\x0D", 8);
     return end;
+}
+
+static ULONG BuildVendorIdDescriptor(UCHAR *Buffer, ULONG Offset)
+{
+    return BuildVendorIdDescriptorSized(Buffer, Offset, 24);
 }
 
 static void TestVendorIdTail(void)
@@ -391,6 +398,125 @@ static void TestVendorIdTail(void)
     patched = DiskFltIdentityApplyVendorIdTail(buffer, end, offset,
                                                (const UCHAR *)"SN0123456789ABC", 15);
     Check(patched == 0, "vendor id без места под хвост не патчится");
+
+    // Хвост 2 байта (< 4): симметричный порог, тоже не патчится.
+    end = BuildVendorIdDescriptorSized(buffer, offset, 10);
+    patched = DiskFltIdentityApplyVendorIdTail(buffer, end, offset,
+                                               (const UCHAR *)"SN0123456789ABC", 15);
+    Check(patched == 0, "хвост короче 4 байт не патчится");
+}
+
+// Серийники этой машины: hex с OUI (Kingston) и буквенный префикс серии
+// (Seagate). Оба правила сохранения проверяются на настоящих строках.
+static void TestMachineSerials(void)
+{
+    UCHAR serial[DISKFLT_IDENTITY_SERIAL_MAX];
+    ULONG length = 0;
+    ULONG i;
+    BOOLEAN hexTail = TRUE;
+    const char *kingston = "50026B7381AC6B0D";
+    const char *seagate = "W9AKLYK8";
+
+    printf("\n== серийники этой машины ==\n");
+
+    Check(DiskFltIdentityBuildSerial(0x1111, 0, (const UCHAR *)kingston,
+                                     (ULONG)strlen(kingston), serial, &length),
+          "Kingston: серийник строится");
+    Check(length == strlen(kingston), "Kingston: длина сохранена");
+    Check(memcmp(serial, "50026B", 6) == 0, "Kingston: OUI 50026B на месте");
+    for (i = 6; i < length; i++) {
+        if (!((serial[i] >= '0' && serial[i] <= '9') ||
+              (serial[i] >= 'A' && serial[i] <= 'F'))) {
+            hexTail = FALSE;
+        }
+    }
+    Check(hexTail, "Kingston: хвост только из 0-9A-F");
+    Check(memcmp(serial + 6, kingston + 6, length - 6) != 0,
+          "Kingston: хвост действительно другой");
+
+    Check(DiskFltIdentityBuildSerial(0x1111, 0, (const UCHAR *)seagate,
+                                     (ULONG)strlen(seagate), serial, &length),
+          "Seagate: серийник строится");
+    Check(length == strlen(seagate), "Seagate: длина сохранена");
+    Check(serial[0] == 'W', "Seagate: префикс серии W на месте");
+    Check(memcmp(serial + 1, seagate + 1, length - 1) != 0,
+          "Seagate: остальное сгенерировано");
+
+    // Прогон из четырёх букв - уже не префикс серии: генерируется всё.
+    Check(DiskFltIdentityBuildSerial(0x1111, 0, (const UCHAR *)"WXYZ1234", 8,
+                                     serial, &length),
+          "WXYZ1234: серийник строится");
+    Check(memcmp(serial, "WXYZ", 4) != 0,
+          "WXYZ1234: длинный прогон не сохраняется");
+}
+
+// VPD-страницы 0x80 и 0x83 в раскладке SCSI (через ATA-трансляцию они такие
+// же): заголовок 4 байта, дальше строка или список дескрипторов.
+static void TestVpdPages(void)
+{
+    UCHAR page[128];
+    ULONG pageLength;
+    ULONG patched;
+    const UCHAR eui64[8] = { 0x00, 0x26, 0xB7, 0x38, 0x1A, 0xC6, 0xB0, 0x0D };
+    ULONG first = DISKFLT_VPD_HEADER;
+    ULONG second;
+
+    printf("\n== VPD 0x80 / 0x83 ==\n");
+
+    memset(page, 0, sizeof(page));
+    page[0] = 0x00;
+    page[1] = 0x80;
+    page[3] = 8;
+    memcpy(page + DISKFLT_VPD_HEADER, "50026B73", 8);
+    Check(DiskFltIdentitySpoofVpdPage80(page, 4 + 8, 0x1111, 0),
+          "0x80: страница распознана и подменена");
+    Check(page[3] == 8, "0x80: page length не меняется");
+    Check(memcmp(page + DISKFLT_VPD_HEADER, "50026B", 6) == 0,
+          "0x80: OUI на месте");
+    Check(memcmp(page + DISKFLT_VPD_HEADER + 6, "73", 2) != 0,
+          "0x80: хвост сгенерирован");
+
+    // Ответ короче заявленного: режем по факту и правим page length.
+    memset(page, 0, sizeof(page));
+    page[1] = 0x80;
+    page[3] = 20;
+    memcpy(page + DISKFLT_VPD_HEADER, "50026B73", 8);
+    Check(DiskFltIdentitySpoofVpdPage80(page, 4 + 8, 0x1111, 0),
+          "0x80: короткий ответ всё равно патчится");
+    Check(page[3] == 8, "0x80: page length срезан по факту");
+
+    // 0x83: ASCII T10 (24) и бинарный EUI64 (8) рядом.
+    memset(page, 0, sizeof(page));
+    page[1] = 0x83;
+    second = first + DISKFLT_VPD_HEADER + 24;
+    pageLength = (second + DISKFLT_VPD_HEADER + 8) - DISKFLT_VPD_HEADER;
+    page[3] = (UCHAR)pageLength;
+    page[first] = DISKFLT_VPD_CODE_SET_ASCII;
+    page[first + 1] = DISKFLT_VPD_TYPE_T10_ID;
+    page[first + 3] = 24;
+    memcpy(page + first + DISKFLT_VPD_HEADER, "ATA     WDC WD10EZEX-08W", 24);
+    page[second] = 2;
+    page[second + 1] = 2;
+    page[second + 3] = 8;
+    memcpy(page + second + DISKFLT_VPD_HEADER, eui64, 8);
+
+    patched = DiskFltIdentitySpoofVpdPage83(page, 4 + pageLength,
+                                            (const UCHAR *)"SN0123456789ABC", 15);
+    Check(patched == 1, "0x83: T10 vendor id найден и обновлён");
+    Check(memcmp(page + first + DISKFLT_VPD_HEADER, "ATA     ", 8) == 0,
+          "0x83: вендор не тронут");
+    Check(memcmp(page + first + DISKFLT_VPD_HEADER + 8, "SN0123456789ABC", 15) == 0,
+          "0x83: хвост заменён");
+    Check(page[first + DISKFLT_VPD_HEADER + 23] == ' ',
+          "0x83: недостающий байт добит пробелом");
+    Check(memcmp(page + second + DISKFLT_VPD_HEADER, eui64, 8) == 0,
+          "0x83: бинарный EUI64 рядом не тронут");
+
+    // Битая цепочка: дескриптор вылезает за страницу - ни одного байта.
+    page[first + 3] = 0x7F;
+    patched = DiskFltIdentitySpoofVpdPage83(page, 4 + pageLength,
+                                            (const UCHAR *)"SN0123456789ABC", 15);
+    Check(patched == 0, "0x83: битая цепочка не патчится");
 }
 
 static void TestDescriptor(void)
@@ -468,6 +594,8 @@ int main(void)
 
     TestChecksum();
     TestSerial();
+    TestMachineSerials();
+    TestVpdPages();
     TestUniqueIdChain();
     TestVendorIdTail();
     TestDescriptor();

@@ -42,6 +42,9 @@
 // T10 vendor ID: 8 байт вендора, добитые пробелами, и 16 байт
 // идентификатора. Первые 8 не меняются никогда.
 #define DISKFLT_T10_VENDOR_BYTES     8
+// Симметричный порог к T10_VENDOR_BYTES: хвост короче 4 байт не патчится,
+// иначе на коротком идентификаторе замены почти не осталось бы.
+#define DISKFLT_T10_TAIL_MIN         4
 
 // TRUE, если цепочка, начатая по Offset от начала ответа Length, целиком
 // лежит в границах дескриптора, не зациклена и ни у одного идентификатора
@@ -66,9 +69,17 @@ ULONG DiskFltIdentityApplyVendorIdTail(
     _In_ ULONG ValueLength);
 
 // Выводит синтетический серийник из ключа устройства и соли профиля.
-// Наблюдаемая строка задаёт только длину и алфавит: один и тот же диск даёт
-// одно значение на всех путях доступа, даже если стек отдаёт на них разные
-// варианты настоящего серийника.
+// Наблюдаемая строка задаёт длину, алфавит и сохраняемое начало: один и тот
+// же диск даёт одно значение на всех путях доступа, даже если стек отдаёт на
+// них разные варианты настоящего серийника.
+//
+// Сохраняемое начало (fixed):
+//   - все символы 0-9A-F  - первые 6 (OUI: Kingston 50026B...) и алфавит hex;
+//   - только цифры        - алфавит 0-9, начало не фиксируется;
+//   - только буквы        - алфавит A-Z;
+//   - смешанный не-hex    - алфавит 0-9A-Z;
+//   - буквенный прогон 1-2 в начале (Seagate W9AKLYK8) сохраняется, если
+//     после него остаётся не меньше DISKFLT_IDENTITY_SERIAL_MIN символов.
 //
 // DeviceKey == 0 означает, что ключ устройства получить не удалось: тогда в
 // хэш идёт наблюдаемая строка (согласованность путей при этом не гарантируется).
@@ -90,6 +101,35 @@ BOOLEAN DiskFltIdentityApplySerialField(
     _In_ ULONG Seed,
     _Out_writes_(DISKFLT_IDENTITY_SERIAL_MAX) UCHAR *Serial,
     _Out_ PULONG SerialLength);
+
+// VPD-страницы SCSI INQUIRY (page 0x80 и 0x83). Заголовок страницы - 4 байта:
+// peripheral type, page code, reserved, page length. На SATA страницы
+// приходят через ATA-трансляцию storahci, раскладка та же, что у настоящего
+// SCSI-накопителя.
+#define DISKFLT_VPD_HEADER          4
+#define DISKFLT_VPD_CODE_SET_ASCII  1   // Code Set: 1 = ASCII, 2 = binary
+#define DISKFLT_VPD_TYPE_T10_ID     1   // Designator type: T10 vendor ID
+
+// Патчит VPD 0x80: строка после заголовка заменяется синтетическим
+// серийником той же длины (хвост добивается пробелами), байт page length не
+// меняется. FALSE - это не 0x80, строка не распознана или ответ короче
+// заголовка.
+BOOLEAN DiskFltIdentitySpoofVpdPage80(
+    _Inout_updates_(Length) UCHAR *Page,
+    _In_ ULONG Length,
+    _In_ ULONG DeviceKey,
+    _In_ ULONG Seed);
+
+// Патчит T10 vendor id в VPD 0x83. Дескрипторы: CodeSet(1), Type(1),
+// Reserved(1), DesignatorSize(1), payload. Вендор (8 байт) остаётся, хвост
+// от DISKFLT_T10_TAIL_MIN байт заменяется Value; бинарные EUI64/NAA не
+// трогаются. Битая цепочка - 0 и ни одного изменённого байта.
+// Возвращает число исправленных дескрипторов.
+ULONG DiskFltIdentitySpoofVpdPage83(
+    _Inout_updates_(Length) UCHAR *Page,
+    _In_ ULONG Length,
+    _In_reads_(ValueLength) const UCHAR *Value,
+    _In_ ULONG ValueLength);
 
 VOID DiskFltIdentityAtaReadSerial(
     _In_reads_(DISKFLT_ATA_IDENTIFY_SIZE) const UCHAR *Block,

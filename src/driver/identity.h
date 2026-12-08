@@ -36,6 +36,9 @@ typedef struct _DISKFLT_STATS {
 // читают потребители выше по стеку и что драйвер подменил: без него стадии
 // 4-5 отлаживаются вслепую. Запись перезаписывает самую старую.
 #define DISKFLT_EVENT_CAPACITY    512
+// Жёсткий максимум записей в одном ответе: один запрос не должен вытягивать
+// все 512 даже если буфер клиента большой.
+#define DISKFLT_EVENT_BATCH_MAX   64
 #define DISKFLT_EVENT_SERIAL_MAX  20
 
 #define DISKFLT_EVENT_FLAG_PROFILE   0x00000001  // профиль был активен

@@ -78,6 +78,9 @@ BOOL SpoofCommandProfile(int Argc, wchar_t **Argv);
 // profile.c: кольцевой буфер событий драйвера (что именно читают потребители).
 BOOL SpoofCommandEvents(int Argc, wchar_t **Argv);
 
+// dump.c: сырые ответы диска - дескриптор, DUID и VPD 0x80/0x83.
+BOOL SpoofCommandDump(int Argc, wchar_t **Argv);
+
 // install.c
 BOOL SpoofIsElevated(void);
 BOOL SpoofTestsigningEnabled(BOOL *Enabled);

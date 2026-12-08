@@ -87,9 +87,14 @@ VOID DiskFltEventsQuery(
     available = ((ULONG)recorded < DISKFLT_EVENT_CAPACITY)
                     ? (ULONG)recorded : DISKFLT_EVENT_CAPACITY;
     fit = (ULONG)((BufferLength - sizeof(DISKFLT_EVENTS_HEADER)) / sizeof(DISKFLT_EVENT));
+    if (fit > DISKFLT_EVENT_BATCH_MAX) {
+        fit = DISKFLT_EVENT_BATCH_MAX;
+    }
     count = (available < fit) ? available : fit;
 
     header = (PDISKFLT_EVENTS_HEADER)Buffer;
+    // Recorded - монотонный счётчик всех записей, а не заполненность кольца:
+    // иначе "два события" и "перезапись по кругу дважды" не отличить.
     header->Capacity = DISKFLT_EVENT_CAPACITY;
     header->Recorded = (ULONG)recorded;
     header->Dropped = (ULONG)InterlockedCompareExchange(&DiskFltEventsDropped, 0, 0);

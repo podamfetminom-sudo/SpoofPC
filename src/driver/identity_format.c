@@ -27,6 +27,13 @@ static const UCHAR DiskFltIdentityDigits[] = "0123456789";
 static const UCHAR DiskFltIdentityLetters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 static const UCHAR DiskFltIdentityAlnum[] =
     "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+static const UCHAR DiskFltIdentityHex[] = "0123456789ABCDEF";
+
+// Сколько символов в начале реального серийника не генерируется, а
+// сохраняется: OUI у hex-серийников (Kingston: 50026B...) и буквенный
+// префикс серии (Seagate: W9AKLYK8).
+#define DISKFLT_IDENTITY_OUI_CHARS    6
+#define DISKFLT_IDENTITY_PREFIX_MAX   2
 
 // Финальное перемешивание splitmix64: дешёвое, детерминированное и хорошо
 // разводит соседние значения.
@@ -81,8 +88,11 @@ BOOLEAN DiskFltIdentityBuildSerial(
     ULONGLONG state;
     const UCHAR *alphabet;
     ULONG alphabetSize;
-    BOOLEAN hasLetter = FALSE;
     BOOLEAN hasDigit = FALSE;
+    BOOLEAN onlyDigits = TRUE;
+    BOOLEAN allHex = TRUE;
+    ULONG fixed = 0;
+    ULONG run;
 
     if (Serial == NULL || SerialLength == NULL) {
         return FALSE;
@@ -123,9 +133,15 @@ BOOLEAN DiskFltIdentityBuildSerial(
             return FALSE;
         }
         if ((value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z')) {
-            hasLetter = TRUE;
+            onlyDigits = FALSE;
+            if (!((value >= 'A' && value <= 'F') || (value >= 'a' && value <= 'f'))) {
+                allHex = FALSE;
+            }
         } else if (value >= '0' && value <= '9') {
             hasDigit = TRUE;
+        } else {
+            onlyDigits = FALSE;
+            allHex = FALSE;
         }
     }
 
@@ -143,21 +159,50 @@ BOOLEAN DiskFltIdentityBuildSerial(
         }
     }
 
-    // Три ветки по присутствующим классам: цифры, буквы, оба. Если в строке
-    // нет ни того, ни другого (например, только пунктуация), остаются цифры:
-    // набор обязан быть непустым.
-    if (hasLetter && hasDigit) {
-        alphabet = DiskFltIdentityAlnum;
-        alphabetSize = (ULONG)(sizeof(DiskFltIdentityAlnum) - 1);
-    } else if (hasLetter) {
+    // Четыре класса: только цифры; hex (Kingston, OUI); только буквы; всё
+    // остальное. Если нет ни цифр, ни букв (только пунктуация), остаются
+    // цифры: набор обязан быть непустым.
+    if (onlyDigits) {
+        alphabet = DiskFltIdentityDigits;
+        alphabetSize = (ULONG)(sizeof(DiskFltIdentityDigits) - 1);
+    } else if (allHex) {
+        alphabet = DiskFltIdentityHex;
+        alphabetSize = (ULONG)(sizeof(DiskFltIdentityHex) - 1);
+        // OUI (первые 6 символов) для hex-серийника - заводская привязка, её
+        // подмена ломает узнаваемость модели без всякой пользы для целей.
+        if (length > DISKFLT_IDENTITY_OUI_CHARS) {
+            fixed = DISKFLT_IDENTITY_OUI_CHARS;
+        }
+    } else if (!hasDigit) {
         alphabet = DiskFltIdentityLetters;
         alphabetSize = (ULONG)(sizeof(DiskFltIdentityLetters) - 1);
     } else {
-        alphabet = DiskFltIdentityDigits;
-        alphabetSize = (ULONG)(sizeof(DiskFltIdentityDigits) - 1);
+        alphabet = DiskFltIdentityAlnum;
+        alphabetSize = (ULONG)(sizeof(DiskFltIdentityAlnum) - 1);
+    }
+
+    // Буквенный прогон 1..2 в начале (Seagate: W...) - префикс серии. Если
+    // после него остаётся меньше четырёх символов под генерацию, не сохраняем
+    // ничего: иначе на коротком серийнике от подмены не осталось бы и следа.
+    if (fixed == 0) {
+        for (run = 0; run < length; run++) {
+            UCHAR value = Observed[start + run];
+
+            if (!((value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z'))) {
+                break;
+            }
+        }
+        if (run >= 1 && run <= DISKFLT_IDENTITY_PREFIX_MAX &&
+            length - run >= DISKFLT_IDENTITY_SERIAL_MIN) {
+            fixed = run;
+        }
     }
 
     for (i = 0; i < length; i++) {
+        if (i < fixed) {
+            Serial[i] = Observed[start + i];
+            continue;
+        }
         state = DiskFltIdentityMix(state + 0x9E3779B97F4A7C15ULL);
         Serial[i] = alphabet[(ULONG)((state >> 32) % alphabetSize)];
     }
@@ -364,7 +409,7 @@ ULONG DiskFltIdentityApplyVendorIdTail(
         // при избытке - добиваем пробелами до прежней длины.
         if (DiskFltIdentityReadUlong(Buffer + start) == DISKFLT_IDS_CODE_SET_ASCII &&
             DiskFltIdentityReadUlong(Buffer + start + 4) == DISKFLT_IDS_TYPE_VENDOR_ID &&
-            size > DISKFLT_T10_VENDOR_BYTES) {
+            size >= DISKFLT_T10_VENDOR_BYTES + DISKFLT_T10_TAIL_MIN) {
             UCHAR *tailBytes = Buffer + start + DISKFLT_IDS_IDENT_HEADER +
                                DISKFLT_T10_VENDOR_BYTES;
 
@@ -378,6 +423,112 @@ ULONG DiskFltIdentityApplyVendorIdTail(
             }
             patched++;
         }
+    }
+    return patched;
+}
+
+BOOLEAN DiskFltIdentitySpoofVpdPage80(
+    _Inout_updates_(Length) UCHAR *Page,
+    _In_ ULONG Length,
+    _In_ ULONG DeviceKey,
+    _In_ ULONG Seed)
+{
+    UCHAR serial[DISKFLT_IDENTITY_SERIAL_MAX];
+    ULONG serialLength = 0;
+    ULONG dataLength;
+    ULONG i;
+
+    if (Page == NULL || Length <= DISKFLT_VPD_HEADER) {
+        return FALSE;
+    }
+    if (Page[1] != 0x80) {
+        return FALSE;
+    }
+
+    // Заявленная длина может быть больше фактически пришедшей: режем по
+    // тому, что есть (короткий ответ - обычное дело для длинного серийника).
+    dataLength = Page[3];
+    if (dataLength == 0 || dataLength > Length - DISKFLT_VPD_HEADER) {
+        // Ответ пришёл короче запрошенного (Resid > 0): режем по факту и
+        // пишем в page length столько, сколько реально есть.
+        dataLength = Length - DISKFLT_VPD_HEADER;
+        Page[3] = (UCHAR)((dataLength > 0xFF) ? 0xFF : dataLength);
+    }
+    if (dataLength == 0) {
+        return FALSE;
+    }
+
+    if (!DiskFltIdentityBuildSerial(DeviceKey, Seed,
+                                    Page + DISKFLT_VPD_HEADER, dataLength,
+                                    serial, &serialLength)) {
+        return FALSE;
+    }
+
+    // Синтетик всегда не короче минимума и не длиннее реального, поэтому
+    // page length не меняется: остаток добивается пробелами, как в ATA.
+    for (i = 0; i < dataLength; i++) {
+        Page[DISKFLT_VPD_HEADER + i] = (i < serialLength) ? serial[i] : ' ';
+    }
+    return TRUE;
+}
+
+ULONG DiskFltIdentitySpoofVpdPage83(
+    _Inout_updates_(Length) UCHAR *Page,
+    _In_ ULONG Length,
+    _In_reads_(ValueLength) const UCHAR *Value,
+    _In_ ULONG ValueLength)
+{
+    ULONG end;
+    ULONG current;
+    ULONG patched = 0;
+
+    if (Page == NULL || Value == NULL || ValueLength == 0 ||
+        Length <= DISKFLT_VPD_HEADER || Page[1] != 0x83) {
+        return 0;
+    }
+
+    end = DISKFLT_VPD_HEADER + (ULONG)Page[3];
+    if (end > Length) {
+        end = Length;
+    }
+
+    // Сначала проверка всей цепочки: полуразобранный блок не меняем.
+    for (current = DISKFLT_VPD_HEADER; current < end; ) {
+        ULONG size;
+
+        if (end - current < DISKFLT_VPD_HEADER) {
+            return 0;
+        }
+        size = Page[current + 3];
+        if (size == 0 || size > end - current - DISKFLT_VPD_HEADER) {
+            return 0;
+        }
+        current += DISKFLT_VPD_HEADER + size;
+    }
+    if (current != end) {
+        return 0;
+    }
+
+    for (current = DISKFLT_VPD_HEADER; current < end; ) {
+        ULONG size = Page[current + 3];
+
+        if (Page[current] == DISKFLT_VPD_CODE_SET_ASCII &&
+            Page[current + 1] == DISKFLT_VPD_TYPE_T10_ID &&
+            size >= DISKFLT_T10_VENDOR_BYTES + DISKFLT_T10_TAIL_MIN) {
+            UCHAR *tail = Page + current + DISKFLT_VPD_HEADER + DISKFLT_T10_VENDOR_BYTES;
+            ULONG tailSize = size - DISKFLT_T10_VENDOR_BYTES;
+            ULONG written = (ValueLength < tailSize) ? ValueLength : tailSize;
+            ULONG i;
+
+            for (i = 0; i < written; i++) {
+                tail[i] = Value[i];
+            }
+            for (; i < tailSize; i++) {
+                tail[i] = ' ';
+            }
+            patched++;
+        }
+        current += DISKFLT_VPD_HEADER + size;
     }
     return patched;
 }

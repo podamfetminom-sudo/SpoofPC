@@ -55,6 +55,14 @@ typedef struct _DISKFLT_DEVICE_CONTEXT {
     LONG StorageQueryCount;
     LONG AtaPassThroughCount;
     LONG OtherDeviceControlCount;
+
+    // Последний наблюдаемый серийник этого диска. VPD 0x83 своего серийника не
+    // содержит, а T10 vendor id там обязан получить то же значение, что уже
+    // ушло в остальные ответы: кэш заполняется на 0x80, дескрипторе и ATA.
+    // Длина публикуется через InterlockedExchange, поэтому читатель либо
+    // видит 0, либо готовую строку.
+    UCHAR ObservedSerial[DISKFLT_IDENTITY_SERIAL_MAX];
+    LONG ObservedSerialLength;
 } DISKFLT_DEVICE_CONTEXT, *PDISKFLT_DEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DISKFLT_DEVICE_CONTEXT, DiskFltGetDeviceContext)
@@ -163,6 +171,10 @@ static size_t DiskFltRequestBufferSpan(
 typedef struct _DISKFLT_SPOOF_PLAN {
     ULONG DeviceKey;
     ULONG Seed;
+    // Снимок кэша наблюдаемого серийника: по нему патчится VPD 0x83.
+    UCHAR Observed[DISKFLT_IDENTITY_SERIAL_MAX];
+    ULONG ObservedLength;
+    PDISKFLT_DEVICE_CONTEXT Device;
 } DISKFLT_SPOOF_PLAN, *PDISKFLT_SPOOF_PLAN;
 
 // Возвращает NULL, если профиль выключен (запрос идёт ровно как раньше) или
@@ -198,7 +210,33 @@ static PDISKFLT_SPOOF_PLAN DiskFltPrepareSpoofPlan(
 
     plan->DeviceKey = Context->DeviceKey;
     plan->Seed = profile.Seed;
+    plan->Device = Context;
+    plan->ObservedLength = (ULONG)InterlockedCompareExchange(&Context->ObservedSerialLength, 0, 0);
+    if (plan->ObservedLength > DISKFLT_IDENTITY_SERIAL_MAX) {
+        plan->ObservedLength = 0;
+    }
+    if (plan->ObservedLength != 0) {
+        RtlCopyMemory(plan->Observed, Context->ObservedSerial, plan->ObservedLength);
+    }
     return plan;
+}
+
+// Запоминает наблюдаемый серийник диска: следующие ответы (в том числе VPD
+// 0x83, где серийника нет вообще) строят значение из него.
+static VOID DiskFltRememberObserved(
+    _In_opt_ PDISKFLT_SPOOF_PLAN Plan,
+    _In_reads_(Length) const UCHAR *Serial,
+    _In_ ULONG Length)
+{
+    if (Plan == NULL || Plan->Device == NULL || Serial == NULL ||
+        Length == 0 || Length > DISKFLT_IDENTITY_SERIAL_MAX) {
+        return;
+    }
+
+    RtlCopyMemory(Plan->Device->ObservedSerial, Serial, Length);
+    InterlockedExchange(&Plan->Device->ObservedSerialLength, (LONG)Length);
+    RtlCopyMemory(Plan->Observed, Serial, Length);
+    Plan->ObservedLength = Length;
 }
 
 // Код IOCTL, с которым запрос пришёл: completion-рутина его не получает, а в
@@ -242,7 +280,7 @@ static ULONG DiskFltAsciiLength(
 static BOOLEAN DiskFltSpoofDeviceDescriptor(
     _Inout_updates_(ValidLength) PUCHAR Buffer,
     _In_ ULONG ValidLength,
-    _In_ const DISKFLT_SPOOF_PLAN *Plan,
+    _In_ PDISKFLT_SPOOF_PLAN Plan,
     _Out_writes_opt_(DISKFLT_IDENTITY_SERIAL_MAX) UCHAR *SerialOut,
     _Out_opt_ PULONG SerialLengthOut)
 {
@@ -254,6 +292,8 @@ static BOOLEAN DiskFltSpoofDeviceDescriptor(
     ULONG serialLength = 0;
     ULONG i;
     UCHAR serial[DISKFLT_IDENTITY_SERIAL_MAX];
+    UCHAR observed[DISKFLT_IDENTITY_SERIAL_MAX];
+    ULONG observedLength;
     CHAR realPrint[DISKFLT_SERIAL_PRINT_MAX + 1];
     CHAR serialPrint[DISKFLT_IDENTITY_SERIAL_MAX + 1];
 
@@ -288,6 +328,12 @@ static BOOLEAN DiskFltSpoofDeviceDescriptor(
     }
     realPrint[realLength] = '\0';
 
+    // Копия настоящей строки до подмены: ApplySerialField пишет поверх, а
+    // запомнить её надо для VPD 0x83, где своего серийника нет.
+    observedLength = (realLength > DISKFLT_IDENTITY_SERIAL_MAX)
+                         ? DISKFLT_IDENTITY_SERIAL_MAX : realLength;
+    RtlCopyMemory(observed, serialField, observedLength);
+
     if (!DiskFltIdentityApplySerialField(serialField,
                                         available,
                                         Plan->DeviceKey,
@@ -315,6 +361,7 @@ static BOOLEAN DiskFltSpoofDeviceDescriptor(
     if (SerialLengthOut != NULL) {
         *SerialLengthOut = serialLength;
     }
+    DiskFltRememberObserved(Plan, observed, observedLength);
     return TRUE;
 }
 
@@ -323,7 +370,7 @@ static BOOLEAN DiskFltSpoofDeviceDescriptor(
 static BOOLEAN DiskFltSpoofStorageDescriptor(
     _In_ WDFREQUEST Request,
     _In_ ULONG_PTR Information,
-    _In_ const DISKFLT_SPOOF_PLAN *Plan)
+    _In_ PDISKFLT_SPOOF_PLAN Plan)
 {
     PVOID outputBuffer = NULL;
     size_t outputLength = 0;
@@ -363,7 +410,7 @@ static BOOLEAN DiskFltSpoofStorageDescriptor(
 static BOOLEAN DiskFltSpoofUniqueIdentifier(
     _In_ WDFREQUEST Request,
     _In_ ULONG_PTR Information,
-    _In_ const DISKFLT_SPOOF_PLAN *Plan)
+    _In_ PDISKFLT_SPOOF_PLAN Plan)
 {
     PVOID outputBuffer = NULL;
     size_t outputLength = 0;
@@ -435,7 +482,7 @@ static BOOLEAN DiskFltSpoofUniqueIdentifier(
 // Подменяет серийник в готовом блоке IDENTIFY DEVICE (512 байт).
 static BOOLEAN DiskFltSpoofIdentifyBlock(
     _Inout_updates_(DISKFLT_ATA_IDENTIFY_SIZE) PUCHAR Block,
-    _In_ const DISKFLT_SPOOF_PLAN *Plan)
+    _In_ PDISKFLT_SPOOF_PLAN Plan)
 {
     UCHAR real[DISKFLT_ATA_SERIAL_MAX];
     UCHAR serial[DISKFLT_IDENTITY_SERIAL_MAX];
@@ -520,7 +567,7 @@ static VOID DiskFltLogStorageQueryRequest(
 static VOID DiskFltStorageDescriptorResponse(
     _In_ WDFREQUEST Request,
     _In_ ULONG_PTR Information,
-    _In_opt_ const DISKFLT_SPOOF_PLAN *Plan)
+    _In_opt_ PDISKFLT_SPOOF_PLAN Plan)
 {
     PVOID outputBuffer = NULL;
     size_t outputLength = 0;
@@ -699,7 +746,7 @@ static VOID DiskFltLogAtaRequest(
 static VOID DiskFltAtaDirectSerial(
     _In_ WDFREQUEST Request,
     _In_ ULONG IoControlCode,
-    _In_opt_ const DISKFLT_SPOOF_PLAN *Plan)
+    _In_opt_ PDISKFLT_SPOOF_PLAN Plan)
 {
     WDFMEMORY outputMemory = NULL;
     PMDL mdl;
@@ -768,6 +815,9 @@ static VOID DiskFltAtaDirectSerial(
                          IoControlCode, blockBytes, (ULONG)DISKFLT_ATA_IDENTIFY_SIZE);
             }
         }
+        DiskFltRememberObserved(Plan, (const UCHAR *)serial,
+                                DiskFltAsciiLength((const UCHAR *)serial,
+                                                   DISKFLT_ATA_SERIAL_MAX));
         DiskFltEventsRecord(IoControlCode,
                             DISKFLT_ATA_CMD_IDENTIFY,
                             flags,
@@ -778,7 +828,7 @@ static VOID DiskFltAtaDirectSerial(
 
 static VOID DiskFltAtaPassThroughResponse(
     _In_ WDFREQUEST Request,
-    _In_opt_ const DISKFLT_SPOOF_PLAN *Plan)
+    _In_opt_ PDISKFLT_SPOOF_PLAN Plan)
 {
     WDF_REQUEST_PARAMETERS parameters;
     PVOID inputBuffer = NULL;
@@ -856,6 +906,9 @@ static VOID DiskFltAtaPassThroughResponse(
                 flags |= DISKFLT_EVENT_FLAG_SPOOFED;
             }
         }
+        DiskFltRememberObserved(Plan, (const UCHAR *)serial,
+                                DiskFltAsciiLength((const UCHAR *)serial,
+                                                   DISKFLT_ATA_SERIAL_MAX));
         DiskFltEventsRecord(ioControlCode,
                             DISKFLT_ATA_CMD_IDENTIFY,
                             flags,
@@ -874,6 +927,199 @@ static VOID DiskFltAtaPassThroughComplete(
 
     if (NT_SUCCESS(Params->IoStatus.Status)) {
         DiskFltAtaPassThroughResponse(Request, (PDISKFLT_SPOOF_PLAN)Context);
+    }
+
+    WdfRequestCompleteWithInformation(Request,
+                                      Params->IoStatus.Status,
+                                      Params->IoStatus.Information);
+}
+
+// ---------------------------------------------------------------------------
+// SCSI INQUIRY: VPD 0x80 (серийник) и 0x83 (дескрипторы)
+//
+// На SATA нет NVMe-протокола: storahci транслирует INQUIRY в ATA, но ответ
+// приходит в SCSI-раскладке. Обрабатываются оба варианта запроса:
+// _BUFFERED (данные в том же системном буфере) и _DIRECT (через MDL).
+// ---------------------------------------------------------------------------
+
+#define DISKFLT_SCSI_OP_INQUIRY   0x12
+#define DISKFLT_SCSI_EVPD         0x01
+#define DISKFLT_SCSI_PAGE_SERIAL  0x80
+#define DISKFLT_SCSI_PAGE_IDS     0x83
+
+typedef struct _DISKFLT_SCSI_DATA {
+    PUCHAR Buffer;
+    ULONG Length;
+    UCHAR Page;
+} DISKFLT_SCSI_DATA, *PDISKFLT_SCSI_DATA;
+
+// Достаёт данные INQUIRY из запроса, если это EVPD-страница 0x80 или 0x83.
+// FALSE - запрос не наш или буфер недоступен: ответ уходит без изменений.
+static BOOLEAN DiskFltScsiInquiryData(
+    _In_ WDFREQUEST Request,
+    _Out_ PULONG IoControlCode,
+    _Out_ PDISKFLT_SCSI_DATA Data)
+{
+    WDF_REQUEST_PARAMETERS parameters;
+    PVOID inputBuffer = NULL;
+    size_t inputUsed = 0;
+    ULONG code;
+    const UCHAR *cdb;
+
+    WDF_REQUEST_PARAMETERS_INIT(&parameters);
+    WdfRequestGetParameters(Request, &parameters);
+    if (parameters.Type != WdfRequestTypeDeviceControl) {
+        return FALSE;
+    }
+    code = parameters.Parameters.DeviceIoControl.IoControlCode;
+
+    if (code == IOCTL_SCSI_PASS_THROUGH) {
+        const SCSI_PASS_THROUGH *spt;
+        size_t span;
+        size_t offset;
+        size_t available;
+
+        if (!NT_SUCCESS(WdfRequestRetrieveInputBuffer(Request,
+                                                      sizeof(SCSI_PASS_THROUGH),
+                                                      &inputBuffer,
+                                                      &inputUsed)) ||
+            inputBuffer == NULL) {
+            return FALSE;
+        }
+        spt = (const SCSI_PASS_THROUGH *)inputBuffer;
+        cdb = spt->Cdb;
+        if (cdb[0] != DISKFLT_SCSI_OP_INQUIRY ||
+            (cdb[1] & DISKFLT_SCSI_EVPD) == 0 ||
+            (cdb[2] != DISKFLT_SCSI_PAGE_SERIAL && cdb[2] != DISKFLT_SCSI_PAGE_IDS)) {
+            return FALSE;
+        }
+
+        span = DiskFltRequestBufferSpan(Request);
+        offset = (size_t)spt->DataBufferOffset;
+        if (offset >= span) {
+            return FALSE;
+        }
+        available = span - offset;
+        if ((size_t)spt->DataTransferLength < available) {
+            available = (size_t)spt->DataTransferLength;
+        }
+
+        Data->Buffer = (PUCHAR)inputBuffer + offset;
+        Data->Length = (ULONG)available;
+        Data->Page = cdb[2];
+    } else if (code == IOCTL_SCSI_PASS_THROUGH_DIRECT) {
+        const SCSI_PASS_THROUGH_DIRECT *sptd;
+        PMDL mdl;
+        PVOID block;
+        ULONG blockBytes;
+
+        if (!NT_SUCCESS(WdfRequestRetrieveInputBuffer(Request,
+                                                      sizeof(SCSI_PASS_THROUGH_DIRECT),
+                                                      &inputBuffer,
+                                                      &inputUsed)) ||
+            inputBuffer == NULL) {
+            return FALSE;
+        }
+        sptd = (const SCSI_PASS_THROUGH_DIRECT *)inputBuffer;
+        cdb = sptd->Cdb;
+        if (cdb[0] != DISKFLT_SCSI_OP_INQUIRY ||
+            (cdb[1] & DISKFLT_SCSI_EVPD) == 0 ||
+            (cdb[2] != DISKFLT_SCSI_PAGE_SERIAL && cdb[2] != DISKFLT_SCSI_PAGE_IDS)) {
+            return FALSE;
+        }
+
+        mdl = WdfRequestWdmGetIrp(Request)->MdlAddress;
+        if (mdl == NULL) {
+            return FALSE;
+        }
+        blockBytes = MmGetMdlByteCount(mdl);
+        if (blockBytes == 0) {
+            return FALSE;
+        }
+        block = MmGetSystemAddressForMdlSafe(mdl, LowPagePriority | MdlMappingNoExecute);
+        if (block == NULL) {
+            return FALSE;
+        }
+        if (blockBytes > sptd->DataTransferLength) {
+            blockBytes = sptd->DataTransferLength;
+        }
+
+        Data->Buffer = (PUCHAR)block;
+        Data->Length = blockBytes;
+        Data->Page = cdb[2];
+    } else {
+        return FALSE;
+    }
+
+    *IoControlCode = code;
+    return TRUE;
+}
+
+// 0x80 - серийник: строим тем же ключом и солью, что и дескриптор, и
+// запоминаем наблюдаемую строку для 0x83. 0x83 - только ASCII T10 vendor id,
+// значение берётся из кэша (в самой странице серийника нет).
+static VOID DiskFltScsiInquiryResponse(
+    _In_ WDFREQUEST Request,
+    _In_opt_ PDISKFLT_SPOOF_PLAN Plan)
+{
+    DISKFLT_SCSI_DATA data;
+    ULONG ioControlCode = 0;
+    ULONG flags = 0;
+    UCHAR observed[DISKFLT_IDENTITY_SERIAL_MAX];
+    ULONG observedLength = 0;
+
+    if (!DiskFltScsiInquiryData(Request, &ioControlCode, &data)) {
+        return;
+    }
+
+    if (Plan != NULL) {
+        flags |= DISKFLT_EVENT_FLAG_PROFILE;
+
+        if (data.Page == DISKFLT_SCSI_PAGE_SERIAL) {
+            // Наблюдаемую строку копируем до подмены: она нужна кэшу.
+            if (data.Length > DISKFLT_VPD_HEADER) {
+                observedLength = data.Length - DISKFLT_VPD_HEADER;
+                if (observedLength > DISKFLT_IDENTITY_SERIAL_MAX) {
+                    observedLength = DISKFLT_IDENTITY_SERIAL_MAX;
+                }
+                RtlCopyMemory(observed,
+                              data.Buffer + DISKFLT_VPD_HEADER,
+                              observedLength);
+            }
+            if (DiskFltIdentitySpoofVpdPage80(data.Buffer, data.Length,
+                                              Plan->DeviceKey, Plan->Seed)) {
+                flags |= DISKFLT_EVENT_FLAG_SPOOFED;
+                if (observedLength != 0) {
+                    DiskFltRememberObserved(Plan, observed, observedLength);
+                }
+            }
+        } else if (Plan->ObservedLength != 0) {
+            if (DiskFltIdentitySpoofVpdPage83(data.Buffer, data.Length,
+                                              Plan->Observed,
+                                              Plan->ObservedLength) != 0) {
+                flags |= DISKFLT_EVENT_FLAG_SPOOFED;
+            }
+        } else {
+            // Кэш пуст: страница 0x83 ещё не видела серийника. Подставлять
+            // сюда что попало нельзя - ответ уходит родным.
+            DbgPrint(DISKFLT_TAG "scsi 0x83: наблюдаемый серийник ещё не "
+                     "известен, T10 vendor id не меняем\n");
+        }
+    }
+
+    DiskFltEventsRecord(ioControlCode, data.Page, flags, NULL, 0);
+}
+
+static VOID DiskFltScsiPassThroughComplete(
+    _In_ WDFREQUEST Request,
+    _In_ WDFIOTARGET Target,
+    _In_ PWDF_REQUEST_COMPLETION_PARAMS Params,
+    _In_ WDFCONTEXT Context)
+{
+    UNREFERENCED_PARAMETER(Target);
+
+    if (NT_SUCCESS(Params->IoStatus.Status)) {
+        DiskFltScsiInquiryResponse(Request, (PDISKFLT_SPOOF_PLAN)Context);
     }
 
     WdfRequestCompleteWithInformation(Request,
@@ -948,6 +1194,16 @@ static VOID DiskFltEvtIoDeviceControl(
         DiskFltForwardRequest(context,
                               Request,
                               DiskFltAtaPassThroughComplete,
+                              DiskFltPrepareSpoofPlan(Request, context));
+        break;
+
+    case IOCTL_SCSI_PASS_THROUGH:
+    case IOCTL_SCSI_PASS_THROUGH_DIRECT:
+        // INQUIRY VPD 0x80/0x83: на SATA их приносит ATA-трансляция storahci.
+        // Не-INQUIRY запросы completion-рутина сразу отсекает.
+        DiskFltForwardRequest(context,
+                              Request,
+                              DiskFltScsiPassThroughComplete,
                               DiskFltPrepareSpoofPlan(Request, context));
         break;
 
