@@ -17,7 +17,7 @@
 #include <ntddscsi.h>
 #include "identity.h"
 
-VOID SpoofEventPublish(ULONG Source, ULONG IoControlCode, ULONG DeviceNumber);
+VOID SpoofEventPublishCompleted(ULONG Source, ULONG IoControlCode, ULONG ProcessId, ULONG ThreadId, ULONG DeviceNumber, LONG Status, ULONGLONG Information, const CHAR *Serial);
 
 #define DISKFLT_TAG "[SpoofPC:DiskFlt] "
 
@@ -271,6 +271,26 @@ static VOID DiskFltStorageQueryComplete(
                 StorageDeviceProperty) {
             DiskFltLogStorageDescriptor(Request, Params->IoStatus.Information);
         }
+    }
+
+    {
+        ULONG requestorPid = IoGetRequestorProcessId(WdfRequestWdmGetIrp(Request));
+        SpoofEventPublishCompleted(SpoofSourceProperty,
+                                   IOCTL_STORAGE_QUERY_PROPERTY,
+                                   requestorPid, 0, 0,
+                                   (LONG)Params->IoStatus.Status,
+                                   (ULONGLONG)Params->IoStatus.Information,
+                                   NULL);
+    }
+
+    {
+        ULONG requestorPid = IoGetRequestorProcessId(WdfRequestWdmGetIrp(Request));
+        SpoofEventPublishCompleted(SpoofSourceAta,
+                                   Parameters.Parameters.DeviceIoControl.IoControlCode,
+                                   requestorPid, 0, 0,
+                                   (LONG)Params->IoStatus.Status,
+                                   (ULONGLONG)Params->IoStatus.Information,
+                                   NULL);
     }
 
     WdfRequestCompleteWithInformation(Request,
@@ -555,16 +575,6 @@ static VOID DiskFltEvtIoInternalDeviceControl(
 {
     PDISKFLT_DEVICE_CONTEXT context =
         DiskFltGetDeviceContext(WdfIoQueueGetDevice(Queue));
-    ULONG eventSource = SpoofSourceOther;
-
-    if (IoControlCode == IOCTL_STORAGE_QUERY_PROPERTY) {
-        eventSource = SpoofSourceProperty;
-    } else if (IoControlCode == IOCTL_ATA_PASS_THROUGH ||
-               IoControlCode == IOCTL_ATA_PASS_THROUGH_DIRECT) {
-        eventSource = SpoofSourceAta;
-    }
-    SpoofEventPublish(eventSource, IoControlCode, 0);
-
     UNREFERENCED_PARAMETER(OutputBufferLength);
     UNREFERENCED_PARAMETER(InputBufferLength);
     UNREFERENCED_PARAMETER(IoControlCode);
