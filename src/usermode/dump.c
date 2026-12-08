@@ -19,6 +19,7 @@
 #include <winioctl.h>
 #include <ntddscsi.h>
 #include <ntddstor.h>
+#include "../driver/identity.h"
 
 #define SPOOF_DUMP_DRIVES        16
 #define SPOOF_DUMP_PROPERTY_MAX  4096
@@ -87,6 +88,7 @@ static BOOL SpoofDumpVpd(HANDLE Device, BYTE Page)
     SCSI_PASS_THROUGH_DIRECT sptd;
     BYTE buffer[SPOOF_DUMP_VPD_MAX];
     DWORD returned = 0;
+    DWORD length;
     char tag[32];
 
     ZeroMemory(&sptd, sizeof(sptd));
@@ -95,7 +97,6 @@ static BOOL SpoofDumpVpd(HANDLE Device, BYTE Page)
     sptd.CdbLength = 6;
     sptd.DataIn = SCSI_IOCTL_DATA_IN;
     sptd.DataTransferLength = sizeof(buffer);
-    sptd.TimeoutValue = 10;
     sptd.DataBuffer = buffer;
     sptd.Cdb[0] = 0x12;             // INQUIRY
     sptd.Cdb[1] = 0x01;             // EVPD
@@ -112,8 +113,13 @@ static BOOL SpoofDumpVpd(HANDLE Device, BYTE Page)
     }
 
     (void)sprintf_s(tag, sizeof(tag), "VPD 0x%02X", (unsigned)Page);
-    SpoofDumpHex(tag, buffer,
-                 (sptd.Resid < sizeof(buffer)) ? (DWORD)(sizeof(buffer) - sptd.Resid) : 0);
+    // Длину берём из заголовка страницы: DeviceIoControl возвращает размер
+    // структуры, а Resid есть не во всех вариантах SCSI_PASS_THROUGH_DIRECT.
+    length = DISKFLT_VPD_HEADER + (DWORD)buffer[3];
+    if (length > sizeof(buffer)) {
+        length = sizeof(buffer);
+    }
+    SpoofDumpHex(tag, buffer, length);
     return TRUE;
 }
 
@@ -175,6 +181,7 @@ BOOL SpoofCommandDump(int Argc, wchar_t **Argv)
         BYTE page83[SPOOF_DUMP_VPD_MAX];
         SCSI_PASS_THROUGH_DIRECT sptd;
         DWORD returned = 0;
+        DWORD length;
 
         (void)swprintf_s(path, _countof(path),
                          L"\\\\.\\PhysicalDrive%lu", (unsigned long)index);
@@ -200,7 +207,6 @@ BOOL SpoofCommandDump(int Argc, wchar_t **Argv)
         sptd.CdbLength = 6;
         sptd.DataIn = SCSI_IOCTL_DATA_IN;
         sptd.DataTransferLength = sizeof(page83);
-        sptd.TimeoutValue = 10;
         sptd.DataBuffer = page83;
         sptd.Cdb[0] = 0x12;
         sptd.Cdb[1] = 0x01;
@@ -208,9 +214,12 @@ BOOL SpoofCommandDump(int Argc, wchar_t **Argv)
         sptd.Cdb[4] = (BYTE)(sizeof(page83) - 1);
         if (DeviceIoControl(device, IOCTL_SCSI_PASS_THROUGH_DIRECT,
                             &sptd, sizeof(sptd), &sptd, sizeof(sptd),
-                            &returned, NULL) &&
-            sptd.Resid < sizeof(page83)) {
-            SpoofDumpDesignators(page83, (DWORD)(sizeof(page83) - sptd.Resid));
+                            &returned, NULL)) {
+            length = DISKFLT_VPD_HEADER + (DWORD)page83[3];
+            if (length > sizeof(page83)) {
+                length = sizeof(page83);
+            }
+            SpoofDumpDesignators(page83, length);
         }
 
         CloseHandle(device);
