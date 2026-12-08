@@ -212,7 +212,9 @@ static PDISKFLT_SPOOF_PLAN DiskFltPrepareSpoofPlan(
 static BOOLEAN DiskFltSpoofDeviceDescriptor(
     _Inout_updates_(ValidLength) PUCHAR Buffer,
     _In_ ULONG ValidLength,
-    _In_ const DISKFLT_SPOOF_PLAN *Plan)
+    _In_ const DISKFLT_SPOOF_PLAN *Plan,
+    _Out_writes_opt_(DISKFLT_IDENTITY_SERIAL_MAX) UCHAR *SerialOut,
+    _Out_opt_ PULONG SerialLengthOut)
 {
     STORAGE_DEVICE_DESCRIPTOR *descriptor;
     PUCHAR serialField;
@@ -274,6 +276,15 @@ static BOOLEAN DiskFltSpoofDeviceDescriptor(
 
     DbgPrint(DISKFLT_TAG "query spoof: serial \"%s\" -> \"%s\" (offset 0x%lX)\n",
              realPrint, serialPrint, serialOffset);
+
+    // Тот же самый серийник уходит в цепочку идентификаторов DUID: значение
+    // строится здесь один раз, наружу отдаётся копия.
+    if (SerialOut != NULL) {
+        RtlCopyMemory(SerialOut, serial, serialLength);
+    }
+    if (SerialLengthOut != NULL) {
+        *SerialLengthOut = serialLength;
+    }
     return TRUE;
 }
 
@@ -302,19 +313,23 @@ static BOOLEAN DiskFltSpoofStorageDescriptor(
     }
 
     validLength = (Information > outputLength) ? (ULONG)outputLength : (ULONG)Information;
-    return DiskFltSpoofDeviceDescriptor((PUCHAR)outputBuffer, validLength, Plan);
+    return DiskFltSpoofDeviceDescriptor((PUCHAR)outputBuffer, validLength, Plan, NULL, NULL);
 }
 
 // Response на StorageDeviceUniqueIdProperty (DUID, storduid.h).
 //
 // DUID - пять ULONG заголовка и смещения на три вложенные структуры.
 // Серийник диска есть только во вложенном STORAGE_DEVICE_DESCRIPTOR
-// (StorageDeviceOffset): цепочка идентификаторов (StorageDeviceIdOffset)
-// содержит designators из VPD 0x83 (EUI64, имя порта, vendor id) и серийника
-// устройства в ней нет, поэтому её только проверяем на целостность. Битая
-// цепочка - ответ не трогаем целиком: подменять серийник в наполовину
-// разобранном блоке нельзя. Подпись разметки (DriveLayoutSignatureOffset) -
-// стадия 5, здесь не трогается.
+// (StorageDeviceOffset). В цепочке идентификаторов (StorageDeviceIdOffset)
+// серийного типа нет (STORAGE_IDENTIFIER_TYPE кончается на
+// StorageIdTypeScsiNameString), но заводские EUI64/NAA и T10 vendor id там
+// есть, и потребитель, который хэширует разобранные поля, увидит родное
+// значение. Поэтому в ASCII T10 vendor id (CodeSet = ASCII,
+// Type = StorageIdTypeVendorId) заменяется хвост - 16 байт после 8 байт
+// вендора, - тем же синтетическим значением, что ушло в дескриптор.
+// Двоичные EUI64/NAA/NCPHName не трогаются: случайные байты в NAA без
+// совпадения с OUI выглядят подозрительнее родных. Битая цепочка - ответ не
+// трогаем целиком. Подпись разметки (DriveLayoutSignatureOffset) - стадия 5.
 static BOOLEAN DiskFltSpoofUniqueIdentifier(
     _In_ WDFREQUEST Request,
     _In_ ULONG_PTR Information,
@@ -324,6 +339,9 @@ static BOOLEAN DiskFltSpoofUniqueIdentifier(
     size_t outputLength = 0;
     PSTORAGE_DEVICE_UNIQUE_IDENTIFIER duid;
     ULONG validLength;
+    UCHAR serial[DISKFLT_IDENTITY_SERIAL_MAX];
+    ULONG serialLength = 0;
+    ULONG patched;
 
     if (!NT_SUCCESS(WdfRequestRetrieveOutputBuffer(
             Request, sizeof(STORAGE_DEVICE_UNIQUE_IDENTIFIER),
@@ -358,9 +376,30 @@ static BOOLEAN DiskFltSpoofUniqueIdentifier(
         return FALSE;
     }
 
-    return DiskFltSpoofDeviceDescriptor((PUCHAR)outputBuffer + duid->StorageDeviceOffset,
-                                        validLength - duid->StorageDeviceOffset,
-                                        Plan);
+    if (!DiskFltSpoofDeviceDescriptor(
+            (PUCHAR)outputBuffer + duid->StorageDeviceOffset,
+            validLength - duid->StorageDeviceOffset,
+            Plan,
+            serial,
+            &serialLength)) {
+        return FALSE;
+    }
+
+    if (duid->StorageDeviceIdOffset != 0 && serialLength != 0) {
+        patched = DiskFltIdentityApplyVendorIdTail((PUCHAR)outputBuffer,
+                                                   validLength,
+                                                   duid->StorageDeviceIdOffset,
+                                                   serial,
+                                                   serialLength);
+        if (patched == 0) {
+            DbgPrint(DISKFLT_TAG "duid spoof: T10 vendor id в цепочке не "
+                     "найден, цепочка не менялась\n");
+        } else {
+            DbgPrint(DISKFLT_TAG "duid spoof: T10 vendor id обновлён "
+                     "(%lu вхождений)\n", patched);
+        }
+    }
+    return TRUE;
 }
 
 // Подменяет серийник в готовом блоке IDENTIFY DEVICE (512 байт).

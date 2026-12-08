@@ -225,20 +225,21 @@ static ULONG DiskFltIdentityReadUshort(
     return (ULONG)Data[0] | ((ULONG)Data[1] << 8);
 }
 
-BOOLEAN DiskFltIdentityValidateIdChain(
+// Начало цепочки: Current - первый STORAGE_IDENTIFIER, End - за последним
+// байтом дескриптора (Size проверен).
+static BOOLEAN DiskFltIdentityIdChainStart(
     _In_reads_(Length) const UCHAR *Buffer,
     _In_ ULONG Length,
-    _In_ ULONG Offset)
+    _In_ ULONG Offset,
+    _Out_ PULONG Current,
+    _Out_ PULONG End)
 {
     ULONG descriptorSize;
-    ULONG end;
-    ULONG current;
-    ULONG steps;
 
-    if (Buffer == NULL || Offset >= Length) {
+    if (Buffer == NULL || Current == NULL || End == NULL) {
         return FALSE;
     }
-    if (Length - Offset < DISKFLT_IDS_DESC_HEADER) {
+    if (Offset >= Length || Length - Offset < DISKFLT_IDS_DESC_HEADER) {
         return FALSE;
     }
     descriptorSize = DiskFltIdentityReadUlong(Buffer + Offset + 4);
@@ -246,40 +247,139 @@ BOOLEAN DiskFltIdentityValidateIdChain(
         descriptorSize > Length - Offset) {
         return FALSE;
     }
-    end = Offset + descriptorSize;
+    *End = Offset + descriptorSize;
+    *Current = Offset + DISKFLT_IDS_DESC_HEADER;
+    return TRUE;
+}
 
-    current = Offset + DISKFLT_IDS_DESC_HEADER;
+// Шаг по цепочке. Done - NextOffset == 0 или ровно дошли до конца дескриптора.
+// FALSE - раскладка не сходится.
+static BOOLEAN DiskFltIdentityIdChainStep(
+    _In_ const UCHAR *Buffer,
+    _In_ ULONG End,
+    _Inout_ PULONG Current,
+    _Out_ PULONG IdentifierSize,
+    _Out_ BOOLEAN *Done)
+{
+    ULONG next;
+    ULONG size;
+
+    *Done = FALSE;
+    *IdentifierSize = 0;
+    if (*Current >= End) {
+        // Ровно на границе дескриптора цепочка может кончиться и без
+        // NextOffset == 0: тогда Size описывает её целиком.
+        *Done = (*Current == End);
+        return *Done;
+    }
+    if (End - *Current < DISKFLT_IDS_IDENT_HEADER) {
+        return FALSE;
+    }
+    size = DiskFltIdentityReadUshort(Buffer + *Current + 8);
+    if (size == 0) {
+        return FALSE;
+    }
+    if (size > End - *Current - DISKFLT_IDS_IDENT_HEADER) {
+        return FALSE;
+    }
+    *IdentifierSize = size;
+
+    next = DiskFltIdentityReadUshort(Buffer + *Current + 10);
+    if (next == 0) {
+        *Done = TRUE;
+        return TRUE;
+    }
+    // NextOffset отсчитывается от текущей структуры: шаг обязан идти вперёд
+    // и оставаться внутри дескриптора.
+    if (next > End - *Current) {
+        return FALSE;
+    }
+    *Current += next;
+    return TRUE;
+}
+
+BOOLEAN DiskFltIdentityValidateIdChain(
+    _In_reads_(Length) const UCHAR *Buffer,
+    _In_ ULONG Length,
+    _In_ ULONG Offset)
+{
+    ULONG current;
+    ULONG end;
+    ULONG size;
+    ULONG steps;
+    BOOLEAN done;
+
+    if (!DiskFltIdentityIdChainStart(Buffer, Length, Offset, &current, &end)) {
+        return FALSE;
+    }
     for (steps = 0; steps < DISKFLT_IDS_MAX_STEPS; steps++) {
-        ULONG next;
-        ULONG identifierSize;
-
-        if (current >= end) {
-            // Ровно на границе дескриптора цепочка может кончиться и без
-            // NextOffset == 0: тогда Size описывает её целиком.
-            return current == end;
-        }
-        if (end - current < DISKFLT_IDS_IDENT_HEADER) {
+        if (!DiskFltIdentityIdChainStep(Buffer, end, &current, &size, &done)) {
             return FALSE;
         }
-        identifierSize = DiskFltIdentityReadUshort(Buffer + current + 8);
-        if (identifierSize == 0) {
-            return FALSE;
-        }
-        if (identifierSize > end - current - DISKFLT_IDS_IDENT_HEADER) {
-            return FALSE;
-        }
-        next = DiskFltIdentityReadUshort(Buffer + current + 10);
-        if (next == 0) {
+        if (done) {
             return TRUE;
         }
-        // NextOffset - от текущей структуры: шаг обязан идти вперёд и
-        // оставаться внутри дескриптора.
-        if (next > end - current) {
-            return FALSE;
-        }
-        current += next;
     }
     return FALSE;   // слишком длинная цепочка или петля
+}
+
+ULONG DiskFltIdentityApplyVendorIdTail(
+    _Inout_updates_(Length) UCHAR *Buffer,
+    _In_ ULONG Length,
+    _In_ ULONG Offset,
+    _In_reads_(ValueLength) const UCHAR *Value,
+    _In_ ULONG ValueLength)
+{
+    ULONG current;
+    ULONG end;
+    ULONG size;
+    ULONG steps;
+    ULONG patched = 0;
+    BOOLEAN done;
+
+    if (Buffer == NULL || Value == NULL || ValueLength == 0) {
+        return 0;
+    }
+    // Сначала целая цепочка, потом правки: полуразобранный блок не меняем.
+    if (!DiskFltIdentityValidateIdChain(Buffer, Length, Offset)) {
+        return 0;
+    }
+    (void)DiskFltIdentityIdChainStart(Buffer, Length, Offset, &current, &end);
+
+    for (steps = 0; steps < DISKFLT_IDS_MAX_STEPS; steps++) {
+        ULONG start = current;   // шаг уже сдвигает current на следующий
+        ULONG tail;
+        ULONG i;
+        ULONG written;
+
+        if (!DiskFltIdentityIdChainStep(Buffer, end, &current, &size, &done)) {
+            return 0;
+        }
+        if (done) {
+            break;
+        }
+        // Только ASCII T10 vendor id: 8 байт вендора плюс 16 байт
+        // идентификатора. Вендор не трогаем, иначе "ATA     " превратится в
+        // мусор; хвост заменяем серийником, при нехватке места - усекаем,
+        // при избытке - добиваем пробелами до прежней длины.
+        if (DiskFltIdentityReadUlong(Buffer + start) == DISKFLT_IDS_CODE_SET_ASCII &&
+            DiskFltIdentityReadUlong(Buffer + start + 4) == DISKFLT_IDS_TYPE_VENDOR_ID &&
+            size > DISKFLT_T10_VENDOR_BYTES) {
+            UCHAR *tailBytes = Buffer + start + DISKFLT_IDS_IDENT_HEADER +
+                               DISKFLT_T10_VENDOR_BYTES;
+
+            tail = size - DISKFLT_T10_VENDOR_BYTES;
+            written = (ValueLength < tail) ? ValueLength : tail;
+            for (i = 0; i < written; i++) {
+                tailBytes[i] = Value[i];
+            }
+            for (; i < tail; i++) {
+                tailBytes[i] = ' ';
+            }
+            patched++;
+        }
+    }
+    return patched;
 }
 
 // В ATA каждый байт слова лежит старшим вперёд, поэтому пары байт меняются

@@ -305,6 +305,94 @@ static void TestUniqueIdChain(void)
           "32 идентификатора - цепочка влезает в потолок");
 }
 
+// STORAGE_DEVICE_ID_DESCRIPTOR с настоящим T10 vendor id (24 байта: 8 байт
+// вендора и 16 байт идентификатора) и бинарным EUI64 следом.
+static ULONG BuildVendorIdDescriptor(UCHAR *Buffer, ULONG Offset)
+{
+    ULONG first = Offset + DISKFLT_IDS_DESC_HEADER;
+    ULONG vendorSize = DISKFLT_IDS_IDENT_HEADER + 24;
+    ULONG second = first + vendorSize;
+    ULONG end = second + DISKFLT_IDS_IDENT_HEADER + 8;
+
+    memset(Buffer, 0, 1024);
+    PutUlong(Buffer + Offset, 1);                   // Version
+    PutUlong(Buffer + Offset + 4, end - Offset);    // Size
+    PutUlong(Buffer + Offset + 8, 2);               // NumberIdentifiers
+
+    PutUlong(Buffer + first, 1);                    // CodeSet = Ascii
+    PutUlong(Buffer + first + 4, 1);                // Type = VendorId (T10)
+    PutUshort(Buffer + first + 8, 24);              // IdentifierSize
+    PutUshort(Buffer + first + 10, vendorSize);     // NextOffset
+    memcpy(Buffer + first + DISKFLT_IDS_IDENT_HEADER, "ATA     WDC WD10EZEX-08W", 24);
+
+    PutUlong(Buffer + second, 1);                   // CodeSet = Binary
+    PutUlong(Buffer + second + 4, 2);               // Type = EUI64
+    PutUshort(Buffer + second + 8, 8);              // IdentifierSize
+    PutUshort(Buffer + second + 10, 0);             // конец цепочки
+    memcpy(Buffer + second + DISKFLT_IDS_IDENT_HEADER,
+           "\x00\x26\xB7\x38\x1A\xC6\xB0\x0D", 8);
+    return end;
+}
+
+static void TestVendorIdTail(void)
+{
+    UCHAR buffer[1024];
+    UCHAR snapshot[1024];
+    const ULONG offset = 20;
+    ULONG first = offset + DISKFLT_IDS_DESC_HEADER;
+    ULONG vendorBytes = first + DISKFLT_IDS_IDENT_HEADER;
+    ULONG eui64Offset = first + DISKFLT_IDS_IDENT_HEADER + 24;
+    ULONG end;
+    ULONG patched;
+    const UCHAR eui64[8] = { 0x00, 0x26, 0xB7, 0x38, 0x1A, 0xC6, 0xB0, 0x0D };
+    const char *realVendor = "ATA     ";
+
+    printf("\n== T10 vendor id в цепочке ==\n");
+
+    end = BuildVendorIdDescriptor(buffer, offset);
+    patched = DiskFltIdentityApplyVendorIdTail(buffer, end, offset,
+                                               (const UCHAR *)"SN0123456789ABC", 15);
+    Check(patched == 1, "T10 vendor id найден и обновлён");
+    Check(memcmp(buffer + vendorBytes, realVendor, 8) == 0,
+          "первые 8 байт вендора не тронуты");
+    Check(memcmp(buffer + vendorBytes + 8, "SN0123456789ABC", 15) == 0,
+          "хвост заменён новым значением");
+    Check(buffer[vendorBytes + 23] == ' ',
+          "недостающий байт хвоста добит пробелом");
+    Check(memcmp(buffer + eui64Offset + DISKFLT_IDS_IDENT_HEADER, eui64, 8) == 0,
+          "бинарный EUI64 рядом не тронут");
+    Check(DiskFltIdentityValidateIdChain(buffer, end, offset),
+          "после правки цепочка по-прежнему сходится");
+
+    // Реальное усечение: значение длиннее, чем 16 байт хвоста.
+    end = BuildVendorIdDescriptor(buffer, offset);
+    patched = DiskFltIdentityApplyVendorIdTail(
+        buffer, end, offset, (const UCHAR *)"ABCDEFGHIJKLMNOPQRST", 20);
+    Check(patched == 1, "длинное значение всё равно применяется, а не пропускается");
+    Check(memcmp(buffer + vendorBytes + 8, "ABCDEFGHIJKLMNOP", 16) == 0,
+          "значение усечено ровно по 16 байт хвоста");
+    Check(buffer[eui64Offset] == 1 && buffer[eui64Offset + 4] == 2,
+          "следующий идентификатор цел после усечения");
+    Check(DiskFltIdentityValidateIdChain(buffer, end, offset),
+          "после усечения цепочка сходится");
+
+    // Битая цепочка: ни одного байта не меняем, в том числе до ошибки.
+    end = BuildVendorIdDescriptor(buffer, offset);
+    PutUshort(buffer + first + 10, 0xFFF0);
+    memcpy(snapshot, buffer, end);
+    patched = DiskFltIdentityApplyVendorIdTail(buffer, end, offset,
+                                               (const UCHAR *)"SN0123456789ABC", 15);
+    Check(patched == 0, "битая цепочка не патчится");
+    Check(memcmp(buffer, snapshot, end) == 0,
+          "при битой цепочке ни один байт не изменён");
+
+    // Идентификатор без хвоста (IdentifierSize == 8): подходящего нет.
+    end = BuildIdDescriptor(buffer, offset);
+    patched = DiskFltIdentityApplyVendorIdTail(buffer, end, offset,
+                                               (const UCHAR *)"SN0123456789ABC", 15);
+    Check(patched == 0, "vendor id без места под хвост не патчится");
+}
+
 static void TestDescriptor(void)
 {
     UCHAR buffer[128];
@@ -381,6 +469,7 @@ int main(void)
     TestChecksum();
     TestSerial();
     TestUniqueIdChain();
+    TestVendorIdTail();
     TestDescriptor();
     TestAtaConsistency();
 

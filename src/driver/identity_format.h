@@ -33,6 +33,16 @@
 #define DISKFLT_IDS_IDENT_HEADER  16
 #define DISKFLT_IDS_MAX_STEPS     32
 
+// CodeSet = ASCII, DesignatorType = T10 vendor ID (StorageIdTypeVendorId).
+// Имён из ntddstor.h здесь нет намеренно: StorageIdTypeNAA - это #define на
+// StorageIdTypeFCPHName, и в одном switch они дают duplicate case.
+#define DISKFLT_IDS_CODE_SET_ASCII   1
+#define DISKFLT_IDS_TYPE_VENDOR_ID   1
+
+// T10 vendor ID: 8 байт вендора, добитые пробелами, и 16 байт
+// идентификатора. Первые 8 не меняются никогда.
+#define DISKFLT_T10_VENDOR_BYTES     8
+
 // TRUE, если цепочка, начатая по Offset от начала ответа Length, целиком
 // лежит в границах дескриптора, не зациклена и ни у одного идентификатора
 // IdentifierSize не равен нулю. FALSE - ответ DUID не трогаем.
@@ -40,6 +50,20 @@ BOOLEAN DiskFltIdentityValidateIdChain(
     _In_reads_(Length) const UCHAR *Buffer,
     _In_ ULONG Length,
     _In_ ULONG Offset);
+
+// Заменяет хвост ASCII T10 vendor id (StorageIdTypeVendorId) в цепочке,
+// начатой по Offset: 8 байт вендора остаются, остаток идентификатора
+// заполняется Value (длиннее - усекается по месту, короче - добивается
+// пробелами, длина IdentifierSize не меняется). Двоичные EUI64/NAA не
+// трогаются: случайные байты в NAA без совпадения с OUI хуже родных.
+// Возвращает число изменённых идентификаторов; 0 - цепочка битая или
+// подходящего идентификатора нет, буфер в этом случае не тронут.
+ULONG DiskFltIdentityApplyVendorIdTail(
+    _Inout_updates_(Length) UCHAR *Buffer,
+    _In_ ULONG Length,
+    _In_ ULONG Offset,
+    _In_reads_(ValueLength) const UCHAR *Value,
+    _In_ ULONG ValueLength);
 
 // Выводит синтетический серийник из ключа устройства и соли профиля.
 // Наблюдаемая строка задаёт только длину и алфавит: один и тот же диск даёт
