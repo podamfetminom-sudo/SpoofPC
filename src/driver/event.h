@@ -3,7 +3,7 @@
 
 VOID SpoofEventInitialize(VOID);
 
-VOID SpoofEventPublish(ULONG Source, ULONG IoControlCode, ULONG DeviceNumber);
+VOID SpoofEventPublishCompleted(ULONG Source, ULONG IoControlCode, ULONG ProcessId, ULONG ThreadId, ULONG DeviceNumber, LONG Status, ULONGLONG Information, const CHAR *Serial);
 NTSTATUS SpoofEventQuery(
     _Out_writes_to_(Capacity, *Count) PSPOOF_EVENT Events,
     _In_ ULONG Capacity,
