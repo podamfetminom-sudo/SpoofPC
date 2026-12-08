@@ -140,7 +140,8 @@ static VOID DiskFltEvtControlDeviceControl(
     }
 
     case IOCTL_DISKFLT_QUERY_EVENTS: {
-        ULONG used = 0;
+        size_t available = 0;
+        ULONG bytesUsed = 0;
 
         if (OutputBufferLength < sizeof(DISKFLT_EVENTS_HEADER)) {
             WdfRequestComplete(Request, STATUS_BUFFER_TOO_SMALL);
@@ -149,16 +150,17 @@ static VOID DiskFltEvtControlDeviceControl(
         status = WdfRequestRetrieveOutputBuffer(Request,
                                                 sizeof(DISKFLT_EVENTS_HEADER),
                                                 &buffer,
-                                                &used);
-        if (!NT_SUCCESS(status) || buffer == NULL) {
-            WdfRequestComplete(Request, status);
+                                                &available);
+        if (!NT_SUCCESS(status) || buffer == NULL ||
+            available < sizeof(DISKFLT_EVENTS_HEADER)) {
+            WdfRequestComplete(Request, NT_SUCCESS(status) ? STATUS_BUFFER_TOO_SMALL : status);
             return;
         }
 
         // Влезает столько записей, сколько позволяет буфер клиента; остаток
         // виден по Recorded и Dropped в заголовке.
-        DiskFltEventsQuery(buffer, OutputBufferLength, &used);
-        WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, used);
+        DiskFltEventsQuery(buffer, OutputBufferLength, &bytesUsed);
+        WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, bytesUsed);
         return;
     }
 
