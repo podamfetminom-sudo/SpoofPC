@@ -50,6 +50,10 @@
   <ItemGroup>
     <ClCompile Include="..\src\driver\main.c" />
     <ClCompile Include="..\src\driver\diskflt.c" />
+    <ClCompile Include="..\src\driver\identity.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\src\driver\identity.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\src\driver\SpoofCore.inf" />

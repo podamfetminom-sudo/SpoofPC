@@ -3,28 +3,18 @@
 //
 // DriverEntry создаёт фильтр класса DiskDrive (через EvtDriverDeviceAdd в
 // diskflt.c) и отдельный control device с device interface: это единственный
-// канал наружу, юзермод-клиент появится отдельной итерацией.
+// канал наружу, им пользуются SpoofPC.exe profile и будущий клиент.
 //
-// Глобального состояния с выделением памяти нет, всё живёт в объектах
-// фреймворка и статических счётчиках, поэтому повторные загрузка/выгрузка
-// не оставляют мусора.
+// Глобальное состояние - только профиль подмены (identity.c) и статические
+// счётчики. Повторные загрузка/выгрузка не оставляют мусора.
 // ---------------------------------------------------------------------------
 
 #include <ntddk.h>
 #include <wdf.h>
 
+#include "identity.h"
+
 #define DISKFLT_TAG "[SpoofPC:DiskFlt] "
-
-// IOCTL канала управления. Код держим рядом с обработчиком: общий заголовок
-// появится вместе с юзермод-клиентом.
-#define IOCTL_DISKFLT_QUERY_STATS \
-    CTL_CODE(FILE_DEVICE_DISK, 0x0801, METHOD_BUFFERED, FILE_READ_DATA)
-
-typedef struct _DISKFLT_STATS {
-    ULONG StorageQuery;
-    ULONG AtaPassThrough;
-    ULONG Other;
-} DISKFLT_STATS, *PDISKFLT_STATS;
 
 // Реализация в diskflt.c.
 NTSTATUS DiskFltEvtDeviceAdd(
@@ -51,39 +41,98 @@ static VOID DiskFltEvtControlDeviceControl(
     _In_ size_t InputBufferLength,
     _In_ ULONG IoControlCode)
 {
-    PVOID outputBuffer = NULL;
-    size_t outputUsed = 0;
-    PDISKFLT_STATS stats;
+    PVOID buffer = NULL;
+    size_t used = 0;
     NTSTATUS status;
 
     UNREFERENCED_PARAMETER(Queue);
-    UNREFERENCED_PARAMETER(InputBufferLength);
 
-    if (IoControlCode != IOCTL_DISKFLT_QUERY_STATS) {
-        WdfRequestComplete(Request, STATUS_INVALID_DEVICE_REQUEST);
+    switch (IoControlCode) {
+    case IOCTL_DISKFLT_QUERY_STATS: {
+        PDISKFLT_STATS stats;
+
+        if (OutputBufferLength < sizeof(DISKFLT_STATS)) {
+            WdfRequestComplete(Request, STATUS_BUFFER_TOO_SMALL);
+            return;
+        }
+        status = WdfRequestRetrieveOutputBuffer(Request,
+                                               sizeof(DISKFLT_STATS),
+                                               &buffer,
+                                               &used);
+        if (!NT_SUCCESS(status) || buffer == NULL) {
+            WdfRequestComplete(Request, status);
+            return;
+        }
+
+        stats = (PDISKFLT_STATS)buffer;
+        stats->StorageQuery = 0;
+        stats->AtaPassThrough = 0;
+        stats->Other = 0;
+        DiskFltGlobalStats(&stats->StorageQuery, &stats->AtaPassThrough, &stats->Other);
+
+        WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, sizeof(DISKFLT_STATS));
         return;
     }
-    if (OutputBufferLength < sizeof(DISKFLT_STATS)) {
-        WdfRequestComplete(Request, STATUS_BUFFER_TOO_SMALL);
-        return;
-    }
 
-    status = WdfRequestRetrieveOutputBuffer(Request,
-                                            sizeof(DISKFLT_STATS),
-                                            &outputBuffer,
-                                            &outputUsed);
-    if (!NT_SUCCESS(status) || outputBuffer == NULL) {
+    case IOCTL_DISKFLT_SET_PROFILE: {
+        const DISKFLT_PROFILE *profile;
+
+        if (InputBufferLength < sizeof(DISKFLT_PROFILE)) {
+            WdfRequestComplete(Request, STATUS_BUFFER_TOO_SMALL);
+            return;
+        }
+        status = WdfRequestRetrieveInputBuffer(Request,
+                                              sizeof(DISKFLT_PROFILE),
+                                              &buffer,
+                                              &used);
+        if (!NT_SUCCESS(status) || buffer == NULL) {
+            WdfRequestComplete(Request, status);
+            return;
+        }
+
+        profile = (const DISKFLT_PROFILE *)buffer;
+        status = DiskFltIdentitySetProfile(profile);
+        if (NT_SUCCESS(status)) {
+            DbgPrint(DISKFLT_TAG "profile: active, seed=0x%08lX\n", profile->Seed);
+        } else {
+            DbgPrint(DISKFLT_TAG "profile: отклонён, status=0x%08lX\n", status);
+        }
         WdfRequestComplete(Request, status);
         return;
     }
 
-    stats = (PDISKFLT_STATS)outputBuffer;
-    stats->StorageQuery = 0;
-    stats->AtaPassThrough = 0;
-    stats->Other = 0;
-    DiskFltGlobalStats(&stats->StorageQuery, &stats->AtaPassThrough, &stats->Other);
+    case IOCTL_DISKFLT_CLEAR_PROFILE:
+        DiskFltIdentityClearProfile();
+        DbgPrint(DISKFLT_TAG "profile: выключен, ответы не меняются\n");
+        WdfRequestComplete(Request, STATUS_SUCCESS);
+        return;
 
-    WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, sizeof(DISKFLT_STATS));
+    case IOCTL_DISKFLT_QUERY_PROFILE: {
+        PDISKFLT_PROFILE profile;
+
+        if (OutputBufferLength < sizeof(DISKFLT_PROFILE)) {
+            WdfRequestComplete(Request, STATUS_BUFFER_TOO_SMALL);
+            return;
+        }
+        status = WdfRequestRetrieveOutputBuffer(Request,
+                                               sizeof(DISKFLT_PROFILE),
+                                               &buffer,
+                                               &used);
+        if (!NT_SUCCESS(status) || buffer == NULL) {
+            WdfRequestComplete(Request, status);
+            return;
+        }
+
+        profile = (PDISKFLT_PROFILE)buffer;
+        DiskFltIdentitySnapshot(profile);
+        WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, sizeof(DISKFLT_PROFILE));
+        return;
+    }
+
+    default:
+        WdfRequestComplete(Request, STATUS_INVALID_DEVICE_REQUEST);
+        return;
+    }
 }
 
 static NTSTATUS DiskFltCreateControlDevice(
@@ -158,6 +207,10 @@ NTSTATUS DriverEntry(
 
     DbgPrint(DISKFLT_TAG "DriverEntry: KMDF-фильтр DiskDrive, сборка %s %s\n",
              __DATE__, __TIME__);
+
+    // Спинлок профиля обязан быть готов до первого диска: его читают
+    // completion-рутины, а они могут выполниться сразу после DeviceAdd.
+    DiskFltIdentityInitialize();
 
     WDF_DRIVER_CONFIG_INIT(&config, DiskFltEvtDeviceAdd);
 

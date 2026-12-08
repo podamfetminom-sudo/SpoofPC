@@ -1,10 +1,16 @@
 // ---------------------------------------------------------------------------
 // diskflt.c - верхний фильтр класса DiskDrive (KMDF 1.33, Windows 11 x64).
 //
-// Только телеметрия: ни один байт запроса или ответа не меняется. Фильтр
-// распознаёт IOCTL_STORAGE_QUERY_PROPERTY и IOCTL_ATA_PASS_THROUGH(_DIRECT),
-// печатает в DbgPrint код IOCTL, длины буферов и смещение строки серийника,
-// после чего прозрачно пробрасывает запрос вниз по стеку.
+// Распознаёт IOCTL_STORAGE_QUERY_PROPERTY и IOCTL_ATA_PASS_THROUGH(_DIRECT):
+// пишет в DbgPrint код IOCTL, длины буферов и серийник, после чего прозрачно
+// пробрасывает запрос вниз по стеку. Если профиль активен, в completion-рутине
+// серийник в ответе заменяется синтетическим - одним и тем же для всех путей
+// доступа к диску (см. identity.c). Выключенный профиль ничего не меняет.
+//
+// Подмена живёт только в completion-рутине и только после успешного статуса.
+// Не удалось (нет профиля, мало места, неожиданный формат) - ответ уходит как
+// есть: правка ответа никогда не ломает запрос. План подмены готовится в
+// dispatch-рутине до WdfRequestSend, поэтому в completion нет выделений памяти.
 //
 // Основной путь — METHOD_BUFFERED: буферы уже системные, ProbeForRead здесь
 // неприменим. Для _DIRECT блок данных приходит через MDL запроса, его
@@ -15,6 +21,8 @@
 #include <wdf.h>
 #include <ntddstor.h>
 #include <ntddscsi.h>
+
+#include "identity.h"
 
 #define DISKFLT_TAG "[SpoofPC:DiskFlt] "
 
@@ -138,6 +146,221 @@ static size_t DiskFltRequestBufferSpan(
 }
 
 // ---------------------------------------------------------------------------
+// Подмена серийника
+// ---------------------------------------------------------------------------
+
+#define DISKFLT_POOL_TAG 'pSDF'   // SpoofPC: Disk Filter
+
+// План подмены готовится в dispatch-рутине и живёт child-object'ом запроса:
+// completion-рутина получает его через контекст и ничего не выделяет. В плане
+// снимок того, что нужно ответу, - соль профиля: сам профиль между dispatch и
+// completion может измениться, а один ответ должен остаться согласованным.
+typedef struct _DISKFLT_SPOOF_PLAN {
+    ULONG Seed;
+} DISKFLT_SPOOF_PLAN, *PDISKFLT_SPOOF_PLAN;
+
+// Возвращает NULL, если профиль выключен (запрос идёт ровно как раньше) или
+// если план не удалось выделить: подмена - необязательная часть, запрос важнее.
+static PDISKFLT_SPOOF_PLAN DiskFltPrepareSpoofPlan(
+    _In_ WDFREQUEST Request)
+{
+    WDF_OBJECT_ATTRIBUTES attributes;
+    WDFMEMORY memory;
+    PDISKFLT_SPOOF_PLAN plan = NULL;
+    DISKFLT_PROFILE profile;
+    NTSTATUS status;
+
+    DiskFltIdentitySnapshot(&profile);
+    if ((profile.Flags & DISKFLT_PROFILE_FLAG_ACTIVE) == 0) {
+        return NULL;
+    }
+
+    WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
+    attributes.ParentObject = (WDFOBJECT)Request;
+    status = WdfMemoryCreate(&attributes,
+                             NonPagedPoolNx,
+                             DISKFLT_POOL_TAG,
+                             sizeof(DISKFLT_SPOOF_PLAN),
+                             &memory,
+                             (PVOID *)&plan);
+    if (!NT_SUCCESS(status) || plan == NULL) {
+        DbgPrint(DISKFLT_TAG "spoof plan: WdfMemoryCreate failed 0x%08lX, "
+                 "запрос идёт без подмены\n", status);
+        return NULL;
+    }
+
+    plan->Seed = profile.Seed;
+    return plan;
+}
+
+// Подменяет серийник в STORAGE_DEVICE_DESCRIPTOR. Место под строку уже занято
+// настоящим серийником, поэтому синтетический берётся той же длины: ничего не
+// сдвигается, а Size ответа остаётся верным. Пустая строка, отсутствие нуля
+// или не печатные символы - это не серийник, ответ уходит без изменений.
+static BOOLEAN DiskFltSpoofStorageDescriptor(
+    _In_ WDFREQUEST Request,
+    _In_ ULONG_PTR Information,
+    _In_ const DISKFLT_SPOOF_PLAN *Plan)
+{
+    PVOID outputBuffer = NULL;
+    size_t outputLength = 0;
+    const STORAGE_DEVICE_DESCRIPTOR *descriptor;
+    PUCHAR serialField;
+    ULONG serialOffset;
+    ULONG validLength;
+    ULONG available;
+    ULONG realLength = 0;
+    ULONG serialLength = 0;
+    ULONG i;
+    UCHAR serial[DISKFLT_IDENTITY_SERIAL_MAX];
+    CHAR realPrint[DISKFLT_SERIAL_PRINT_MAX + 1];
+    CHAR serialPrint[DISKFLT_IDENTITY_SERIAL_MAX + 1];
+
+    if (!NT_SUCCESS(WdfRequestRetrieveOutputBuffer(Request,
+                                                   sizeof(STORAGE_DEVICE_DESCRIPTOR),
+                                                   &outputBuffer,
+                                                   &outputLength)) ||
+        outputBuffer == NULL) {
+        return FALSE;
+    }
+    if (Information < sizeof(STORAGE_DEVICE_DESCRIPTOR)) {
+        return FALSE;
+    }
+
+    descriptor = (const STORAGE_DEVICE_DESCRIPTOR *)outputBuffer;
+    validLength = (Information > outputLength) ? (ULONG)outputLength : (ULONG)Information;
+    if (descriptor->Size >= sizeof(STORAGE_DEVICE_DESCRIPTOR) &&
+        descriptor->Size <= validLength) {
+        validLength = descriptor->Size;
+    }
+
+    serialOffset = descriptor->SerialNumberOffset;
+    if (serialOffset < sizeof(STORAGE_DEVICE_DESCRIPTOR) || serialOffset >= validLength) {
+        return FALSE;
+    }
+
+    serialField = (PUCHAR)outputBuffer + serialOffset;
+    available = validLength - serialOffset;
+    while (realLength < available && serialField[realLength] != 0) {
+        realLength++;
+    }
+    if (realLength == 0 || realLength == available) {
+        return FALSE;
+    }
+
+    if (!DiskFltIdentityBuildSerial(serialField, realLength, Plan->Seed,
+                                    serial, &serialLength)) {
+        DbgPrint(DISKFLT_TAG "query spoof: серийник не распознан, "
+                 "ответ не меняем\n");
+        return FALSE;
+    }
+    if (serialLength + 1 > available) {
+        return FALSE;
+    }
+
+    RtlZeroMemory(realPrint, sizeof(realPrint));
+    for (i = 0; i < realLength && i < (ULONG)DISKFLT_SERIAL_PRINT_MAX; i++) {
+        UCHAR value = serialField[i];
+
+        realPrint[i] = (value >= 0x20 && value <= 0x7E) ? (CHAR)value : '.';
+    }
+    RtlZeroMemory(serialPrint, sizeof(serialPrint));
+    RtlCopyMemory(serialPrint, serial, serialLength);
+
+    RtlCopyMemory(serialField, serial, serialLength);
+    serialField[serialLength] = 0;
+
+    DbgPrint(DISKFLT_TAG "query spoof: serial \"%s\" -> \"%s\" (offset 0x%lX)\n",
+             realPrint, serialPrint, serialOffset);
+    return TRUE;
+}
+
+// Читает серийник из слов 10..19 в обычном порядке байт, без печати: для
+// вывода есть DiskFltAtaCopyString, а здесь нужна точная строка для хэша.
+static VOID DiskFltAtaReadSerial(
+    _In_reads_(DISKFLT_ATA_IDENTIFY_SIZE) const UCHAR *Block,
+    _Out_writes_(DISKFLT_ATA_SERIAL_MAX) PUCHAR Serial)
+{
+    ULONG i;
+
+    for (i = 0; i < DISKFLT_ATA_SERIAL_WORDS; i++) {
+        Serial[i * 2] = Block[DISKFLT_ATA_SERIAL_OFFSET + i * 2 + 1];
+        Serial[i * 2 + 1] = Block[DISKFLT_ATA_SERIAL_OFFSET + i * 2];
+    }
+}
+
+// Пишет серийник в слова 10..19. Хвост поля добивается пробелами: так делают
+// настоящие накопители, и строка остаётся корректной при любой длине.
+static VOID DiskFltAtaWriteSerial(
+    _Inout_updates_(DISKFLT_ATA_IDENTIFY_SIZE) PUCHAR Block,
+    _In_reads_(Length) const UCHAR *Serial,
+    _In_ ULONG Length)
+{
+    UCHAR field[DISKFLT_ATA_SERIAL_MAX];
+    ULONG i;
+
+    RtlFillMemory(field, sizeof(field), 0x20);
+    if (Length > DISKFLT_ATA_SERIAL_MAX) {
+        Length = DISKFLT_ATA_SERIAL_MAX;
+    }
+    RtlCopyMemory(field, Serial, Length);
+
+    for (i = 0; i < DISKFLT_ATA_SERIAL_WORDS; i++) {
+        Block[DISKFLT_ATA_SERIAL_OFFSET + i * 2] = field[i * 2 + 1];
+        Block[DISKFLT_ATA_SERIAL_OFFSET + i * 2 + 1] = field[i * 2];
+    }
+}
+
+// Контрольная сумма IDENTIFY: слово 255 - дополнение до нуля суммы слов
+// 0..254, поэтому сумма всех 256 слов равна нулю. Без пересчёта подменённый
+// блок перестал бы проходить проверку у любой утилиты, которая её делает.
+static VOID DiskFltAtaUpdateChecksum(
+    _Inout_updates_(DISKFLT_ATA_IDENTIFY_SIZE) PUCHAR Block)
+{
+    ULONG sum = 0;
+    ULONG i;
+
+    for (i = 0; i < 255; i++) {
+        sum += (ULONG)Block[i * 2] | ((ULONG)Block[i * 2 + 1] << 8);
+    }
+    sum = (0u - sum) & 0xFFFFu;
+    Block[DISKFLT_ATA_IDENTIFY_SIZE - 2] = (UCHAR)(sum & 0xFF);
+    Block[DISKFLT_ATA_IDENTIFY_SIZE - 1] = (UCHAR)((sum >> 8) & 0xFF);
+}
+
+// Подменяет серийник в готовом блоке IDENTIFY DEVICE (512 байт).
+static BOOLEAN DiskFltSpoofIdentifyBlock(
+    _Inout_updates_(DISKFLT_ATA_IDENTIFY_SIZE) PUCHAR Block,
+    _In_ const DISKFLT_SPOOF_PLAN *Plan)
+{
+    UCHAR real[DISKFLT_ATA_SERIAL_MAX];
+    UCHAR serial[DISKFLT_IDENTITY_SERIAL_MAX];
+    ULONG serialLength = 0;
+    CHAR realPrint[DISKFLT_ATA_SERIAL_MAX + 1];
+    CHAR serialPrint[DISKFLT_IDENTITY_SERIAL_MAX + 1];
+
+    DiskFltAtaReadSerial(Block, real);
+    if (!DiskFltIdentityBuildSerial(real, DISKFLT_ATA_SERIAL_MAX, Plan->Seed,
+                                    serial, &serialLength)) {
+        DbgPrint(DISKFLT_TAG "ata spoof: серийник не распознан, "
+                 "блок не меняем\n");
+        return FALSE;
+    }
+
+    DiskFltAtaCopyString(real, DISKFLT_ATA_SERIAL_WORDS, realPrint,
+                         DISKFLT_ATA_SERIAL_MAX);
+    RtlZeroMemory(serialPrint, sizeof(serialPrint));
+    RtlCopyMemory(serialPrint, serial, serialLength);
+
+    DiskFltAtaWriteSerial(Block, serial, serialLength);
+    DiskFltAtaUpdateChecksum(Block);
+
+    DbgPrint(DISKFLT_TAG "ata spoof: IDENTIFY serial \"%s\" -> \"%s\", "
+             "слово 255 пересчитано\n", realPrint, serialPrint);
+    return TRUE;
+}
+
+// ---------------------------------------------------------------------------
 // IOCTL_STORAGE_QUERY_PROPERTY
 // ---------------------------------------------------------------------------
 
@@ -179,9 +402,10 @@ static VOID DiskFltLogStorageQueryRequest(
     }
 }
 
-static VOID DiskFltLogStorageDescriptor(
+static VOID DiskFltStorageDescriptorResponse(
     _In_ WDFREQUEST Request,
-    _In_ ULONG_PTR Information)
+    _In_ ULONG_PTR Information,
+    _In_opt_ const DISKFLT_SPOOF_PLAN *Plan)
 {
     PVOID outputBuffer = NULL;
     size_t outputLength = 0;
@@ -244,6 +468,10 @@ static VOID DiskFltLogStorageDescriptor(
 
     DbgPrint(DISKFLT_TAG "query property: serial=\"%s\" (offset 0x%lX)\n",
              serial, serialOffset);
+
+    if (Plan != NULL) {
+        DiskFltSpoofStorageDescriptor(Request, Information, Plan);
+    }
 }
 
 static VOID DiskFltStorageQueryComplete(
@@ -252,8 +480,6 @@ static VOID DiskFltStorageQueryComplete(
     _In_ PWDF_REQUEST_COMPLETION_PARAMS Params,
     _In_ NTSTATUS Status)
 {
-    UNREFERENCED_PARAMETER(Context);
-
     if (NT_SUCCESS(Params->IoStatus.Status) && NT_SUCCESS(Status)) {
         PVOID inputBuffer = NULL;
         size_t inputUsed = 0;
@@ -265,7 +491,9 @@ static VOID DiskFltStorageQueryComplete(
             inputBuffer != NULL &&
             ((const STORAGE_PROPERTY_QUERY *)inputBuffer)->PropertyId ==
                 StorageDeviceProperty) {
-            DiskFltLogStorageDescriptor(Request, Params->IoStatus.Information);
+            DiskFltStorageDescriptorResponse(Request,
+                                             Params->IoStatus.Information,
+                                             (PDISKFLT_SPOOF_PLAN)Context);
         }
     }
 
@@ -320,9 +548,10 @@ static VOID DiskFltLogAtaRequest(
 // через MDL запроса. Completion-рутина может выполняться в контексте другого
 // процесса, поэтому адрес юзермода здесь не разыменовывается — берётся MDL и
 // отображается. Сам MDL WDFMEMORY не отдаёт, поэтому он берётся из IRP.
-static VOID DiskFltLogAtaDirectSerial(
+static VOID DiskFltAtaDirectSerial(
     _In_ WDFREQUEST Request,
-    _In_ ULONG IoControlCode)
+    _In_ ULONG IoControlCode,
+    _In_opt_ const DISKFLT_SPOOF_PLAN *Plan)
 {
     WDFMEMORY outputMemory = NULL;
     PMDL mdl;
@@ -373,17 +602,30 @@ static VOID DiskFltLogAtaDirectSerial(
     DbgPrint(DISKFLT_TAG "ata response: ioctl=0x%08lX IDENTIFY direct "
              "serial=\"%s\" (offset 0x%lX от начала MDL, %lu байт)\n",
              IoControlCode, serial, (ULONG)DISKFLT_ATA_SERIAL_OFFSET, blockBytes);
+
+    if (Plan != NULL) {
+        // Для подмены нужен весь блок: серийник 20 байт, но контрольная сумма
+        // считается по всем словам, а не по его куску.
+        if (blockBytes >= DISKFLT_ATA_IDENTIFY_SIZE) {
+            DiskFltSpoofIdentifyBlock((PUCHAR)block, Plan);
+        } else {
+            DbgPrint(DISKFLT_TAG "ata spoof: ioctl=0x%08lX direct, MDL мал "
+                     "для блока IDENTIFY: %lu < %lu байт\n",
+                     IoControlCode, blockBytes, (ULONG)DISKFLT_ATA_IDENTIFY_SIZE);
+        }
+    }
 }
 
-static VOID DiskFltLogAtaResponse(
-    _In_ WDFREQUEST Request)
+static VOID DiskFltAtaPassThroughResponse(
+    _In_ WDFREQUEST Request,
+    _In_opt_ const DISKFLT_SPOOF_PLAN *Plan)
 {
     WDF_REQUEST_PARAMETERS parameters;
     PVOID inputBuffer = NULL;
     size_t inputUsed = 0;
     size_t available;
     const ATA_PASS_THROUGH_EX *ata;
-    const UCHAR *identify;
+    PUCHAR identify;
     CHAR serial[DISKFLT_ATA_SERIAL_MAX + 1];
     size_t dataOffset;
     ULONG ioControlCode;
@@ -419,7 +661,7 @@ static VOID DiskFltLogAtaResponse(
     }
 
     if (ioControlCode == IOCTL_ATA_PASS_THROUGH_DIRECT) {
-        DiskFltLogAtaDirectSerial(Request, ioControlCode);
+        DiskFltAtaDirectSerial(Request, ioControlCode, Plan);
         return;
     }
 
@@ -436,7 +678,7 @@ static VOID DiskFltLogAtaResponse(
         return;
     }
 
-    identify = (const UCHAR *)ata + dataOffset;
+    identify = (PUCHAR)ata + dataOffset;
     DiskFltAtaCopyString(identify + DISKFLT_ATA_SERIAL_OFFSET,
                          DISKFLT_ATA_SERIAL_WORDS,
                          serial,
@@ -444,6 +686,10 @@ static VOID DiskFltLogAtaResponse(
 
     DbgPrint(DISKFLT_TAG "ata response: IDENTIFY serial=\"%s\" (offset 0x%lX, слово 10)\n",
              serial, (ULONG)DISKFLT_ATA_SERIAL_OFFSET);
+
+    if (Plan != NULL) {
+        DiskFltSpoofIdentifyBlock(identify, Plan);
+    }
 }
 
 static VOID DiskFltAtaPassThroughComplete(
@@ -452,10 +698,8 @@ static VOID DiskFltAtaPassThroughComplete(
     _In_ PWDF_REQUEST_COMPLETION_PARAMS Params,
     _In_ NTSTATUS Status)
 {
-    UNREFERENCED_PARAMETER(Context);
-
     if (NT_SUCCESS(Params->IoStatus.Status) && NT_SUCCESS(Status)) {
-        DiskFltLogAtaResponse(Request);
+        DiskFltAtaPassThroughResponse(Request, (PDISKFLT_SPOOF_PLAN)Context);
     }
 
     WdfRequestCompleteWithInformation(Request,
@@ -516,7 +760,7 @@ static VOID DiskFltEvtIoDeviceControl(
         DiskFltForwardRequest(context,
                               Request,
                               DiskFltStorageQueryComplete,
-                              context);
+                              DiskFltPrepareSpoofPlan(Request));
         break;
 
     case IOCTL_ATA_PASS_THROUGH:
@@ -530,7 +774,7 @@ static VOID DiskFltEvtIoDeviceControl(
         DiskFltForwardRequest(context,
                               Request,
                               DiskFltAtaPassThroughComplete,
-                              context);
+                              DiskFltPrepareSpoofPlan(Request));
         break;
 
     default:

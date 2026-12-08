@@ -2,7 +2,8 @@
 // main.c - точка входа SpoofPC.exe.
 //
 // Без аргументов крутится меню, с аргументом выполняется одна команда:
-//   install | uninstall | status | testsigning on | testsigning off | --help
+//   install | uninstall | status | profile show|on|off |
+//   testsigning on | testsigning off | --help
 // Коды возврата: 0 - успех, 1 - шаг не выполнен, 2 - неверные аргументы.
 // ---------------------------------------------------------------------------
 
@@ -11,10 +12,13 @@
 
 static void SpoofUsage(void)
 {
-    LOG_INFO(L"SpoofPC - установщик фильтра DiskDrive (только телеметрия)");
+    LOG_INFO(L"SpoofPC - установщик фильтра DiskDrive (телеметрия и серийник)");
     LOG_INFO(L"  SpoofPC.exe install             установить фильтр");
     LOG_INFO(L"  SpoofPC.exe uninstall           удалить фильтр и сертификат");
     LOG_INFO(L"  SpoofPC.exe status              показать текущее состояние");
+    LOG_INFO(L"  SpoofPC.exe profile show        показать профиль подмены");
+    LOG_INFO(L"  SpoofPC.exe profile on [seed]   включить подмену серийника");
+    LOG_INFO(L"  SpoofPC.exe profile off         выключить подмену серийника");
     LOG_INFO(L"  SpoofPC.exe testsigning on      включить тестовый режим");
     LOG_INFO(L"  SpoofPC.exe testsigning off     выключить тестовый режим");
     LOG_INFO(L"  SpoofPC.exe --help              эта справка");
@@ -143,6 +147,8 @@ int wmain(int argc, wchar_t **argv)
         result = SpoofCommandUninstall(exeDir) ? 0 : 1;
     } else if (_wcsicmp(argv[1], L"status") == 0) {
         result = SpoofCommandStatus(exeDir) ? 0 : 1;
+    } else if (_wcsicmp(argv[1], L"profile") == 0) {
+        result = SpoofCommandProfile(argc, argv) ? 0 : 1;
     } else if (_wcsicmp(argv[1], L"testsigning") == 0) {
         if (argc < 3) {
             LOG_ERROR(L"testsigning требует on или off");

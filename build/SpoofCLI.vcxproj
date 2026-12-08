@@ -44,11 +44,12 @@
       <UACExecutionLevel>RequireAdministrator</UACExecutionLevel>
       <GenerateManifest>true</GenerateManifest>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>crypt32.lib;wintrust.lib;shell32.lib;advapi32.lib;ole32.lib;user32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>crypt32.lib;wintrust.lib;shell32.lib;advapi32.lib;ole32.lib;user32.lib;cfgmgr32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="..\src\usermode\main.c" />
+    <ClCompile Include="..\src\usermode\profile.c" />
     <ClCompile Include="..\src\usermode\install.c" />
     <ClCompile Include="..\src\usermode\cert.c" />
     <ClCompile Include="..\src\usermode\proc.c" />
@@ -57,6 +58,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\src\usermode\spoofpc.h" />
+    <ClInclude Include="..\src\driver\identity.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="..\src\usermode\version.rc" />
