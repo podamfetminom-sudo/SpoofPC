@@ -24,7 +24,9 @@ BOOL SpoofEventsPrint(void)
 {
     HANDLE device;
     SPOOF_EVENT_QUERY query;
-    SPOOF_EVENT events[SPOOFPC_EVENT_BATCH];
+    BYTE buffer[FIELD_OFFSET(SPOOF_EVENT_RESPONSE, Events) + SPOOFPC_EVENT_BATCH * sizeof(SPOOF_EVENT)];
+    PSPOOF_EVENT_RESPONSE response = (PSPOOF_EVENT_RESPONSE)buffer;
+    LONGLONG since = 0;
     DWORD returned = 0;
     BOOL ok;
     ULONG i;
@@ -38,11 +40,46 @@ BOOL SpoofEventsPrint(void)
     ZeroMemory(&query, sizeof(query));
     query.Version = SPOOF_PROTOCOL_VERSION;
     query.Capacity = SPOOFPC_EVENT_BATCH;
-    ok = DeviceIoControl(device, SPOOF_IOCTL_QUERY_EVENTS, &query, sizeof(query),
-                         events, sizeof(events), &returned, NULL);
-    if (!ok) {
-        LOG_ERROR(L"QUERY_EVENTS: ошибка %lu", GetLastError());
-        CloseHandle(device);
+
+    for (;;) {
+        DWORD returned = 0;
+        ULONG i;
+        ZeroMemory(buffer, sizeof(buffer));
+        query.SinceSequence = since;
+        ok = DeviceIoControl(device, SPOOF_IOCTL_QUERY_EVENTS, &query, sizeof(query),
+                             buffer, sizeof(buffer), &returned, NULL);
+        if (!ok) {
+            LOG_ERROR(L"QUERY_EVENTS: ошибка %lu", GetLastError());
+            CloseHandle(device);
+            return FALSE;
+        }
+        if (returned < FIELD_OFFSET(SPOOF_EVENT_RESPONSE, Events)) {
+            LOG_ERROR(L"QUERY_EVENTS: некорректный ответ");
+            CloseHandle(device);
+            return FALSE;
+        }
+        if (response->HistoryLost) {
+            LOG_WARN(L"часть истории вытеснена из ring queue (first=%lld)", response->FirstSequence);
+        }
+        for (i = 0; i < response->Count; i++) {
+            if (response->Events[i].RequestorKnown) {
+                wprintf(L"pid=%lu ", response->Events[i].ProcessId);
+            } else {
+                wprintf(L"pid=unknown ");
+            }
+            if (response->Events[i].ThreadId != 0) {
+                wprintf(L"tid=%lu ", response->Events[i].ThreadId);
+            } else {
+                wprintf(L"tid=unknown ");
+            }
+            PrintEvent(&response->Events[i]);
+        }
+        if (response->Count == 0) break;
+        since = response->LastSequence;
+        if (response->Count < SPOOFPC_EVENT_BATCH) break;
+    }
+    if (since == 0) LOG_INFO(L"событий нет");
+    CloseHandle(device);
         return FALSE;
     }
     if (returned == 0) {
