@@ -516,6 +516,15 @@ static VOID DiskFltForwardRequest(
             status = STATUS_UNSUCCESSFUL;
         }
         DbgPrint(DISKFLT_TAG "send failed: 0x%08lX\n", status);
+        if (CompletionRoutine == DiskFltStorageQueryComplete) {
+            SpoofEventPublishCompleted(SpoofSourceProperty, IOCTL_STORAGE_QUERY_PROPERTY,
+                                       DiskFltRequestorPid(Request), 0, 0,
+                                       (LONG)status, 0, NULL);
+        } else if (CompletionRoutine == DiskFltAtaPassThroughComplete) {
+            SpoofEventPublishCompleted(SpoofSourceAta, IOCTL_ATA_PASS_THROUGH,
+                                       DiskFltRequestorPid(Request), 0, 0,
+                                       (LONG)status, 0, NULL);
+        }
         WdfRequestComplete(Request, status);
     }
 }
