@@ -468,8 +468,15 @@ static VOID DiskFltAtaPassThroughComplete(
     _In_ PWDF_REQUEST_COMPLETION_PARAMS Params,
     _In_ WDFCONTEXT Context)
 {
+    WDF_REQUEST_PARAMETERS parameters;
+    ULONG ataIoctl = IOCTL_ATA_PASS_THROUGH;
     UNREFERENCED_PARAMETER(Target);
     UNREFERENCED_PARAMETER(Context);
+    WDF_REQUEST_PARAMETERS_INIT(&parameters);
+    WdfRequestGetParameters(Request, &parameters);
+    if (parameters.Type == WdfRequestTypeDeviceControl) {
+        ataIoctl = parameters.Parameters.DeviceIoControl.IoControlCode;
+    }
 
     if (NT_SUCCESS(Params->IoStatus.Status)) {
         DiskFltLogAtaResponse(Request);
