@@ -56,13 +56,15 @@ typedef struct _DISKFLT_DEVICE_CONTEXT {
     LONG AtaPassThroughCount;
     LONG OtherDeviceControlCount;
 
-    // Последний наблюдаемый серийник этого диска. VPD 0x83 своего серийника не
-    // содержит, а T10 vendor id там обязан получить то же значение, что уже
-    // ушло в остальные ответы: кэш заполняется на 0x80, дескрипторе и ATA.
-    // Длина публикуется через InterlockedExchange, поэтому читатель либо
-    // видит 0, либо готовую строку.
-    UCHAR ObservedSerial[DISKFLT_IDENTITY_SERIAL_MAX];
-    LONG ObservedSerialLength;
+    // Готовый синтетический серийник. Строится один раз: в PrepareHardware по
+    // ответу StorageDeviceProperty, а если тот недоступен - лениво от первой
+    // увиденной строки. Все пути (дескриптор, ATA, VPD 0x80 и 0x83) только
+    // применяют его, поэтому результат не зависит от порядка запросов.
+    // Длина публикуется через InterlockedExchange: читатель видит либо 0,
+    // либо готовое значение.
+    UCHAR Serial[DISKFLT_IDENTITY_SERIAL_MAX];
+    LONG SerialLength;
+    ULONG SerialSeed;   // соль, с которой значение построено
 } DISKFLT_DEVICE_CONTEXT, *PDISKFLT_DEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DISKFLT_DEVICE_CONTEXT, DiskFltGetDeviceContext)
@@ -169,11 +171,13 @@ static size_t DiskFltRequestBufferSpan(
 // между dispatch и completion может измениться, а один ответ должен остаться
 // согласованным.
 typedef struct _DISKFLT_SPOOF_PLAN {
+    // Ключ и соль нужны только для ленивого построения, если в контексте
+    // значения ещё нет (профиль включили после загрузки).
     ULONG DeviceKey;
     ULONG Seed;
-    // Снимок кэша наблюдаемого серийника: по нему патчится VPD 0x83.
-    UCHAR Observed[DISKFLT_IDENTITY_SERIAL_MAX];
-    ULONG ObservedLength;
+    // Готовое значение: снимок контекста на момент запроса.
+    UCHAR Serial[DISKFLT_IDENTITY_SERIAL_MAX];
+    ULONG SerialLength;
     PDISKFLT_DEVICE_CONTEXT Device;
 } DISKFLT_SPOOF_PLAN, *PDISKFLT_SPOOF_PLAN;
 
@@ -211,61 +215,61 @@ static PDISKFLT_SPOOF_PLAN DiskFltPrepareSpoofPlan(
     plan->DeviceKey = Context->DeviceKey;
     plan->Seed = profile.Seed;
     plan->Device = Context;
-    plan->ObservedLength = (ULONG)InterlockedCompareExchange(&Context->ObservedSerialLength, 0, 0);
-    if (plan->ObservedLength > DISKFLT_IDENTITY_SERIAL_MAX) {
-        plan->ObservedLength = 0;
+
+    // Новая соль - новое значение: старое построение с другой солью больше не
+    // годится, оно будет перестроено лениво от первой увиденной строки.
+    if (Context->SerialLength != 0 && Context->SerialSeed != profile.Seed) {
+        InterlockedExchange(&Context->SerialLength, 0);
+        Context->SerialSeed = profile.Seed;
     }
-    if (plan->ObservedLength != 0) {
-        RtlCopyMemory(plan->Observed, Context->ObservedSerial, plan->ObservedLength);
+
+    plan->SerialLength = (ULONG)InterlockedCompareExchange(&Context->SerialLength, 0, 0);
+    if (plan->SerialLength > DISKFLT_IDENTITY_SERIAL_MAX) {
+        plan->SerialLength = 0;
+    }
+    if (plan->SerialLength != 0) {
+        RtlCopyMemory(plan->Serial, Context->Serial, plan->SerialLength);
     }
     return plan;
 }
 
-// Запоминает наблюдаемый серийник диска: следующие ответы (в том числе VPD
-// 0x83, где серийника нет вообще) строят значение из него.
-static VOID DiskFltRememberObserved(
+// Готовое значение для ответа: если в контексте его ещё нет (профиль включён
+// после загрузки, запрос в PrepareHardware не удался), оно строится один раз
+// здесь и сразу фиксируется на устройстве. Дальше значение неизменно, сколько
+// бы разных строк ни увидели разные пути.
+static BOOLEAN DiskFltEnsureSerial(
     _In_opt_ PDISKFLT_SPOOF_PLAN Plan,
-    _In_reads_(Length) const UCHAR *Serial,
-    _In_ ULONG Length)
+    _In_reads_(ObservedLength) const UCHAR *Observed,
+    _In_ ULONG ObservedLength)
 {
-    if (Plan == NULL || Plan->Device == NULL || Serial == NULL ||
-        Length == 0 || Length > DISKFLT_IDENTITY_SERIAL_MAX) {
-        return;
-    }
-
-    RtlCopyMemory(Plan->Device->ObservedSerial, Serial, Length);
-    InterlockedExchange(&Plan->Device->ObservedSerialLength, (LONG)Length);
-    RtlCopyMemory(Plan->Observed, Serial, Length);
-    Plan->ObservedLength = Length;
-}
-
-// Код IOCTL, с которым запрос пришёл: completion-рутина его не получает, а в
-// журнале событий без него не понять, какой путь читал диск.
-static ULONG DiskFltRequestIoControl(
-    _In_ WDFREQUEST Request)
-{
-    WDF_REQUEST_PARAMETERS parameters;
-
-    WDF_REQUEST_PARAMETERS_INIT(&parameters);
-    WdfRequestGetParameters(Request, &parameters);
-    if (parameters.Type != WdfRequestTypeDeviceControl) {
-        return 0;
-    }
-    return parameters.Parameters.DeviceIoControl.IoControlCode;
-}
-
-// Длина ASCII-строки без учёта завершающего нуля; буфер не обязан быть
-// строкой - тогда вернётся Max.
-static ULONG DiskFltAsciiLength(
-    _In_reads_(Max) const UCHAR *Text,
-    _In_ ULONG Max)
-{
+    UCHAR serial[DISKFLT_IDENTITY_SERIAL_MAX];
     ULONG length = 0;
 
-    while (length < Max && Text[length] != 0) {
-        length++;
+    if (Plan == NULL) {
+        return FALSE;
     }
-    return length;
+    if (Plan->SerialLength != 0) {
+        return TRUE;
+    }
+    if (Observed == NULL || ObservedLength == 0) {
+        return FALSE;
+    }
+    if (!DiskFltIdentityBuildSerial(Plan->DeviceKey, Plan->Seed,
+                                    Observed, ObservedLength,
+                                    serial, &length)) {
+        return FALSE;
+    }
+
+    RtlCopyMemory(Plan->Serial, serial, length);
+    Plan->SerialLength = length;
+    if (Plan->Device != NULL) {
+        RtlCopyMemory(Plan->Device->Serial, serial, length);
+        Plan->Device->SerialSeed = Plan->Seed;
+        InterlockedExchange(&Plan->Device->SerialLength, (LONG)length);
+    }
+    DbgPrint(DISKFLT_TAG "serial: построен лениво от наблюдаемой строки, "
+             "длина %lu; значение зафиксировано\n", length);
+    return TRUE;
 }
 
 // Подменяет серийник в STORAGE_DEVICE_DESCRIPTOR, лежащем по адресу Buffer.
@@ -328,22 +332,26 @@ static BOOLEAN DiskFltSpoofDeviceDescriptor(
     }
     realPrint[realLength] = '\0';
 
-    // Копия настоящей строки до подмены: ApplySerialField пишет поверх, а
-    // запомнить её надо для VPD 0x83, где своего серийника нет.
+    // Копия настоящей строки до подмены: она нужна, только если значения в
+    // контексте ещё нет (тогда оно строится один раз здесь).
     observedLength = (realLength > DISKFLT_IDENTITY_SERIAL_MAX)
                          ? DISKFLT_IDENTITY_SERIAL_MAX : realLength;
     RtlCopyMemory(observed, serialField, observedLength);
 
-    if (!DiskFltIdentityApplySerialField(serialField,
-                                        available,
-                                        Plan->DeviceKey,
-                                        Plan->Seed,
-                                        serial,
-                                        &serialLength)) {
+    if (!DiskFltEnsureSerial(Plan, observed, observedLength)) {
         DbgPrint(DISKFLT_TAG "query spoof: серийник не распознан, "
                  "ответ не меняем\n");
         return FALSE;
     }
+
+    // Применение готового значения: ни ключ, ни соль здесь больше не нужны.
+    serialLength = Plan->SerialLength;
+    if (serialLength + 1 > available) {
+        return FALSE;
+    }
+    RtlCopyMemory(serialField, Plan->Serial, serialLength);
+    serialField[serialLength] = 0;
+    RtlCopyMemory(serial, Plan->Serial, serialLength);
 
     RtlZeroMemory(serialPrint, sizeof(serialPrint));
     for (i = 0; i < serialLength; i++) {
@@ -361,7 +369,6 @@ static BOOLEAN DiskFltSpoofDeviceDescriptor(
     if (SerialLengthOut != NULL) {
         *SerialLengthOut = serialLength;
     }
-    DiskFltRememberObserved(Plan, observed, observedLength);
     return TRUE;
 }
 
@@ -492,13 +499,13 @@ static BOOLEAN DiskFltSpoofIdentifyBlock(
     CHAR serialPrint[DISKFLT_IDENTITY_SERIAL_MAX + 1];
 
     DiskFltIdentityAtaReadSerial(Block, real);
-    if (!DiskFltIdentityBuildSerial(Plan->DeviceKey, Plan->Seed,
-                                    real, DISKFLT_ATA_SERIAL_MAX,
-                                    serial, &serialLength)) {
+    if (!DiskFltEnsureSerial(Plan, real, DISKFLT_ATA_SERIAL_MAX)) {
         DbgPrint(DISKFLT_TAG "ata spoof: серийник не распознан, "
                  "блок не меняем\n");
         return FALSE;
     }
+    serialLength = Plan->SerialLength;
+    RtlCopyMemory(serial, Plan->Serial, serialLength);
 
     // Значение уже в обычном порядке байт: печатаем как есть, без повторной
     // перестановки, которую делает DiskFltAtaCopyString.
@@ -815,9 +822,6 @@ static VOID DiskFltAtaDirectSerial(
                          IoControlCode, blockBytes, (ULONG)DISKFLT_ATA_IDENTIFY_SIZE);
             }
         }
-        DiskFltRememberObserved(Plan, (const UCHAR *)serial,
-                                DiskFltAsciiLength((const UCHAR *)serial,
-                                                   DISKFLT_ATA_SERIAL_MAX));
         DiskFltEventsRecord(IoControlCode,
                             DISKFLT_ATA_CMD_IDENTIFY,
                             flags,
@@ -906,9 +910,6 @@ static VOID DiskFltAtaPassThroughResponse(
                 flags |= DISKFLT_EVENT_FLAG_SPOOFED;
             }
         }
-        DiskFltRememberObserved(Plan, (const UCHAR *)serial,
-                                DiskFltAsciiLength((const UCHAR *)serial,
-                                                   DISKFLT_ATA_SERIAL_MAX));
         DiskFltEventsRecord(ioControlCode,
                             DISKFLT_ATA_CMD_IDENTIFY,
                             flags,
@@ -954,6 +955,10 @@ typedef struct _DISKFLT_SCSI_DATA {
 } DISKFLT_SCSI_DATA, *PDISKFLT_SCSI_DATA;
 
 // Достаёт данные INQUIRY из запроса, если это EVPD-страница 0x80 или 0x83.
+// Длина ограничена тремя пределами: page length из заголовка (в чистой
+// функции), DataTransferLength и фактическим размером буфера/MDL. Для
+// _BUFFERED дополнительно учитывается SenseInfoOffset: sense-область идёт
+// после данных, и записать в неё нельзя.
 // FALSE - запрос не наш или буфер недоступен: ответ уходит без изменений.
 static BOOLEAN DiskFltScsiInquiryData(
     _In_ WDFREQUEST Request,
@@ -977,7 +982,7 @@ static BOOLEAN DiskFltScsiInquiryData(
         const SCSI_PASS_THROUGH *spt;
         size_t span;
         size_t offset;
-        size_t available;
+        ULONG available;
 
         if (!NT_SUCCESS(WdfRequestRetrieveInputBuffer(Request,
                                                       sizeof(SCSI_PASS_THROUGH),
@@ -994,18 +999,31 @@ static BOOLEAN DiskFltScsiInquiryData(
             return FALSE;
         }
 
+        // Данные не обязаны лежать сразу за структурой: смещение берётся из
+        // DataBufferOffset, как и в ATA-пути.
         span = DiskFltRequestBufferSpan(Request);
         offset = (size_t)spt->DataBufferOffset;
         if (offset >= span) {
             return FALSE;
         }
-        available = span - offset;
-        if ((size_t)spt->DataTransferLength < available) {
-            available = (size_t)spt->DataTransferLength;
+        available = (ULONG)(span - offset);
+        // Sense-область идёт после данных: верхняя граница - её начало.
+        if (spt->SenseInfoLength != 0 && spt->SenseInfoOffset > offset) {
+            ULONG senseLimit = (ULONG)(spt->SenseInfoOffset - offset);
+
+            if (available > senseLimit) {
+                available = senseLimit;
+            }
+        }
+        if (available > spt->DataTransferLength) {
+            available = spt->DataTransferLength;
+        }
+        if (available == 0) {
+            return FALSE;
         }
 
         Data->Buffer = (PUCHAR)inputBuffer + offset;
-        Data->Length = (ULONG)available;
+        Data->Length = available;
         Data->Page = cdb[2];
     } else if (code == IOCTL_SCSI_PASS_THROUGH_DIRECT) {
         const SCSI_PASS_THROUGH_DIRECT *sptd;
@@ -1043,6 +1061,15 @@ static BOOLEAN DiskFltScsiInquiryData(
         if (blockBytes > sptd->DataTransferLength) {
             blockBytes = sptd->DataTransferLength;
         }
+        // У _DIRECT SenseInfoOffset отсчитывается от DataBuffer: sense тоже
+        // лежит в этом отображении, и писать поверх него нельзя.
+        if (sptd->SenseInfoLength != 0 && sptd->SenseInfoOffset != 0 &&
+            sptd->SenseInfoOffset < blockBytes) {
+            blockBytes = sptd->SenseInfoOffset;
+        }
+        if (blockBytes == 0) {
+            return FALSE;
+        }
 
         Data->Buffer = (PUCHAR)block;
         Data->Length = blockBytes;
@@ -1055,9 +1082,9 @@ static BOOLEAN DiskFltScsiInquiryData(
     return TRUE;
 }
 
-// 0x80 - серийник: строим тем же ключом и солью, что и дескриптор, и
-// запоминаем наблюдаемую строку для 0x83. 0x83 - только ASCII T10 vendor id,
-// значение берётся из кэша (в самой странице серийника нет).
+// 0x80 - серийник: применяется то же готовое значение, что и в остальных
+// путях. 0x83 - только ASCII T10 vendor id, значение берётся оттуда же; в
+// самой странице серийника нет, но и генерации здесь нет.
 static VOID DiskFltScsiInquiryResponse(
     _In_ WDFREQUEST Request,
     _In_opt_ PDISKFLT_SPOOF_PLAN Plan)
@@ -1076,7 +1103,7 @@ static VOID DiskFltScsiInquiryResponse(
         flags |= DISKFLT_EVENT_FLAG_PROFILE;
 
         if (data.Page == DISKFLT_SCSI_PAGE_SERIAL) {
-            // Наблюдаемую строку копируем до подмены: она нужна кэшу.
+            // Наблюдаемая строка нужна только для ленивого построения.
             if (data.Length > DISKFLT_VPD_HEADER) {
                 observedLength = data.Length - DISKFLT_VPD_HEADER;
                 if (observedLength > DISKFLT_IDENTITY_SERIAL_MAX) {
@@ -1086,24 +1113,23 @@ static VOID DiskFltScsiInquiryResponse(
                               data.Buffer + DISKFLT_VPD_HEADER,
                               observedLength);
             }
-            if (DiskFltIdentitySpoofVpdPage80(data.Buffer, data.Length,
-                                              Plan->DeviceKey, Plan->Seed)) {
+            if (DiskFltEnsureSerial(Plan, observed, observedLength) &&
+                DiskFltIdentityWriteVpdPage80(data.Buffer, data.Length,
+                                              Plan->Serial,
+                                              Plan->SerialLength)) {
                 flags |= DISKFLT_EVENT_FLAG_SPOOFED;
-                if (observedLength != 0) {
-                    DiskFltRememberObserved(Plan, observed, observedLength);
-                }
             }
-        } else if (Plan->ObservedLength != 0) {
+        } else if (Plan->SerialLength != 0) {
             if (DiskFltIdentitySpoofVpdPage83(data.Buffer, data.Length,
-                                              Plan->Observed,
-                                              Plan->ObservedLength) != 0) {
+                                              Plan->Serial,
+                                              Plan->SerialLength) != 0) {
                 flags |= DISKFLT_EVENT_FLAG_SPOOFED;
             }
         } else {
-            // Кэш пуст: страница 0x83 ещё не видела серийника. Подставлять
-            // сюда что попало нельзя - ответ уходит родным.
-            DbgPrint(DISKFLT_TAG "scsi 0x83: наблюдаемый серийник ещё не "
-                     "известен, T10 vendor id не меняем\n");
+            // Значения нет и построить его не из чего: страница уходит родной,
+            // подставлять туда что попало нельзя.
+            DbgPrint(DISKFLT_TAG "scsi 0x83: готового серийника нет, "
+                     "T10 vendor id не меняем\n");
         }
     }
 
@@ -1312,6 +1338,93 @@ static ULONG DiskFltHashInstanceId(
 // спросить свойства PnP (PASSIVE_LEVEL). Запросов вниз здесь нет: instance id
 // отдаёт PnP-менеджер, а не диск, поэтому ни таймаута, ни зависимости от
 // нижнего стека на загрузке не появляется.
+// Один синхронный запрос вниз при старте устройства: серийник из
+// StorageDeviceProperty. Нужен, чтобы все четыре пути (дескриптор, ATA,
+// VPD 0x80 и 0x83) применяли одно готовое значение и ни один не зависел от
+// порядка запросов. PrepareHardware идёт снизу вверх, к этому моменту диск
+// уже принимает запросы; таймаут короткий - неудача не мешает старту, тогда
+// значение построится лениво от первой увиденной строки и зафиксируется.
+static VOID DiskFltLoadDeviceSerial(
+    _In_ PDISKFLT_DEVICE_CONTEXT Context)
+{
+    STORAGE_PROPERTY_QUERY query;
+    UCHAR buffer[512];
+    WDF_MEMORY_DESCRIPTOR input;
+    WDF_MEMORY_DESCRIPTOR output;
+    WDF_REQUEST_SEND_OPTIONS options;
+    size_t bytesReturned = 0;
+    const STORAGE_DEVICE_DESCRIPTOR *descriptor;
+    DISKFLT_PROFILE profile;
+    ULONG serialOffset;
+    ULONG available;
+    ULONG length = 0;
+    UCHAR serial[DISKFLT_IDENTITY_SERIAL_MAX];
+    NTSTATUS status;
+
+    DiskFltIdentitySnapshot(&profile);
+    if ((profile.Flags & DISKFLT_PROFILE_FLAG_ACTIVE) == 0) {
+        // Профиль выключен: строить нечего. Включат позже - значение
+        // построится лениво, один раз.
+        return;
+    }
+    if (Context->Device == NULL) {
+        return;
+    }
+
+    RtlZeroMemory(&query, sizeof(query));
+    query.PropertyId = StorageDeviceProperty;
+    query.QueryType = PropertyStandardQuery;
+    RtlZeroMemory(buffer, sizeof(buffer));
+
+    WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&input, &query, sizeof(query));
+    WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&output, buffer, sizeof(buffer));
+    WDF_REQUEST_SEND_OPTIONS_INIT(&options, WDF_REQUEST_SEND_OPTION_TIMEOUT);
+    options.Timeout = WDF_REL_TIMEOUT_IN_MS(5000);
+
+    status = WdfIoTargetSendIoctlSynchronously(WdfDeviceGetIoTarget(Context->Device),
+                                               WDF_NO_HANDLE,
+                                               IOCTL_STORAGE_QUERY_PROPERTY,
+                                               &input,
+                                               &output,
+                                               &options,
+                                               &bytesReturned);
+    if (!NT_SUCCESS(status) || bytesReturned < sizeof(STORAGE_DEVICE_DESCRIPTOR)) {
+        DbgPrint(DISKFLT_TAG "serial: StorageDeviceProperty при старте "
+                 "недоступен (0x%08lX, %llu байт); построится лениво\n",
+                 status, (unsigned long long)bytesReturned);
+        return;
+    }
+
+    descriptor = (const STORAGE_DEVICE_DESCRIPTOR *)buffer;
+    if (descriptor->Size < sizeof(*descriptor) ||
+        descriptor->Size > bytesReturned) {
+        DbgPrint(DISKFLT_TAG "serial: дескриптор при старте неполный "
+                 "(size=%lu, %llu байт)\n",
+                 (ULONG)descriptor->Size, (unsigned long long)bytesReturned);
+        return;
+    }
+    serialOffset = descriptor->SerialNumberOffset;
+    if (serialOffset < sizeof(*descriptor) || serialOffset >= descriptor->Size) {
+        DbgPrint(DISKFLT_TAG "serial: SerialNumberOffset 0x%lX вне дескриптора\n",
+                 serialOffset);
+        return;
+    }
+    available = descriptor->Size - serialOffset;
+
+    if (!DiskFltIdentityBuildSerial(Context->DeviceKey, profile.Seed,
+                                    buffer + serialOffset, available,
+                                    serial, &length)) {
+        DbgPrint(DISKFLT_TAG "serial: строка при старте не распознана, "
+                 "построится лениво\n");
+        return;
+    }
+
+    RtlCopyMemory(Context->Serial, serial, length);
+    Context->SerialSeed = profile.Seed;
+    InterlockedExchange(&Context->SerialLength, (LONG)length);
+    DbgPrint(DISKFLT_TAG "serial: построен при старте, длина %lu\n", length);
+}
+
 static NTSTATUS DiskFltEvtDevicePrepareHardware(
     _In_ WDFDEVICE Device,
     _In_ WDFCMRESLIST ResourcesRaw,
@@ -1353,6 +1466,7 @@ static NTSTATUS DiskFltEvtDevicePrepareHardware(
             DbgPrint(DISKFLT_TAG "device key: %wZ -> 0x%08lX\n",
                      &instance, context->DeviceKey);
             WdfObjectDelete(memory);
+            DiskFltLoadDeviceSerial(context);
             return STATUS_SUCCESS;
         }
     }
@@ -1365,6 +1479,7 @@ static NTSTATUS DiskFltEvtDevicePrepareHardware(
     if (memory != NULL) {
         WdfObjectDelete(memory);
     }
+    DiskFltLoadDeviceSerial(context);
     return STATUS_SUCCESS;
 }
 

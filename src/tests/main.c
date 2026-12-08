@@ -442,6 +442,24 @@ static void TestMachineSerials(void)
     Check(memcmp(serial + 1, seagate + 1, length - 1) != 0,
           "Seagate: остальное сгенерировано");
 
+    // Порог OUI: после первых 6 должно остаться не меньше 4 символов.
+    // 8 hex-символов (осталось бы 2) - генерируется всё, 10 - OUI остаётся,
+    // 12 - тоже.
+    Check(DiskFltIdentityBuildSerial(0x1111, 0, (const UCHAR *)"50026B73", 8,
+                                     serial, &length),
+          "8 hex: серийник строится");
+    Check(memcmp(serial, "50026B", 6) != 0,
+          "8 hex: OUI не сохраняется (меньше 4 под генерацию)");
+    Check(DiskFltIdentityBuildSerial(0x1111, 0, (const UCHAR *)"50026B7381", 10,
+                                     serial, &length),
+          "10 hex: серийник строится");
+    Check(memcmp(serial, "50026B", 6) == 0,
+          "10 hex: OUI сохраняется (ровно 4 под генерацию)");
+    Check(DiskFltIdentityBuildSerial(0x1111, 0, (const UCHAR *)"50026B7381AC", 12,
+                                     serial, &length),
+          "12 hex: серийник строится");
+    Check(memcmp(serial, "50026B", 6) == 0, "12 hex: OUI сохраняется");
+
     // Прогон из четырёх букв - уже не префикс серии: генерируется всё.
     Check(DiskFltIdentityBuildSerial(0x1111, 0, (const UCHAR *)"WXYZ1234", 8,
                                      serial, &length),
@@ -455,6 +473,8 @@ static void TestMachineSerials(void)
 static void TestVpdPages(void)
 {
     UCHAR page[128];
+    UCHAR serial[DISKFLT_IDENTITY_SERIAL_MAX];
+    ULONG serialLength = 0;
     ULONG pageLength;
     ULONG patched;
     const UCHAR eui64[8] = { 0x00, 0x26, 0xB7, 0x38, 0x1A, 0xC6, 0xB0, 0x0D };
@@ -466,14 +486,17 @@ static void TestVpdPages(void)
     memset(page, 0, sizeof(page));
     page[0] = 0x00;
     page[1] = 0x80;
-    page[3] = 8;
-    memcpy(page + DISKFLT_VPD_HEADER, "50026B73", 8);
-    Check(DiskFltIdentitySpoofVpdPage80(page, 4 + 8, 0x1111, 0),
+    page[3] = 16;
+    memcpy(page + DISKFLT_VPD_HEADER, "50026B7381AC6B0D", 16);
+    Check(DiskFltIdentityBuildSerial(0x1111, 0, page + DISKFLT_VPD_HEADER, 16,
+                                     serial, &serialLength),
+          "0x80: серийник построен");
+    Check(DiskFltIdentityWriteVpdPage80(page, 4 + 16, serial, serialLength),
           "0x80: страница распознана и подменена");
-    Check(page[3] == 8, "0x80: page length не меняется");
+    Check(page[3] == 16, "0x80: page length не меняется");
     Check(memcmp(page + DISKFLT_VPD_HEADER, "50026B", 6) == 0,
           "0x80: OUI на месте");
-    Check(memcmp(page + DISKFLT_VPD_HEADER + 6, "73", 2) != 0,
+    Check(memcmp(page + DISKFLT_VPD_HEADER + 6, "7381AC6B0D", 10) != 0,
           "0x80: хвост сгенерирован");
 
     // Ответ короче заявленного: режем по факту и правим page length.
@@ -481,7 +504,9 @@ static void TestVpdPages(void)
     page[1] = 0x80;
     page[3] = 20;
     memcpy(page + DISKFLT_VPD_HEADER, "50026B73", 8);
-    Check(DiskFltIdentitySpoofVpdPage80(page, 4 + 8, 0x1111, 0),
+    Check(DiskFltIdentityBuildSerial(0x1111, 0, page + DISKFLT_VPD_HEADER, 8,
+                                     serial, &serialLength) &&
+          DiskFltIdentityWriteVpdPage80(page, 4 + 8, serial, serialLength),
           "0x80: короткий ответ всё равно патчится");
     Check(page[3] == 8, "0x80: page length срезан по факту");
 

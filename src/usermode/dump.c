@@ -96,7 +96,10 @@ static BOOL SpoofDumpVpd(HANDLE Device, BYTE Page)
     sptd.Length = sizeof(sptd);
     sptd.CdbLength = 6;
     sptd.DataIn = SCSI_IOCTL_DATA_IN;
+    sptd.SenseInfoLength = 0;
+    sptd.SenseInfoOffset = 0;
     sptd.DataTransferLength = sizeof(buffer);
+    sptd.TimeoutValue = 30;
     sptd.DataBuffer = buffer;
     sptd.Cdb[0] = 0x12;             // INQUIRY
     sptd.Cdb[1] = 0x01;             // EVPD
@@ -189,7 +192,18 @@ BOOL SpoofCommandDump(int Argc, wchar_t **Argv)
                              FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                              OPEN_EXISTING, 0, NULL);
         if (device == INVALID_HANDLE_VALUE) {
-            // Диска с таким номером нет - это норма, молчим.
+            DWORD error = GetLastError();
+
+            // Диска с таким номером нет - это норма, молчим. Нет прав -
+            // говорим внятно и идём дальше: один такой отказ не повод
+            // прекращать дамп остальных дисков.
+            if (error == ERROR_ACCESS_DENIED) {
+                LOG_WARN(L"%s: отказано в доступе, нужны права администратора",
+                         path);
+            } else if (error != ERROR_FILE_NOT_FOUND &&
+                       error != ERROR_PATH_NOT_FOUND) {
+                LOG_WARN(L"%s: не открылся, ошибка %lu", path, error);
+            }
             continue;
         }
         found = TRUE;
@@ -206,7 +220,10 @@ BOOL SpoofCommandDump(int Argc, wchar_t **Argv)
         sptd.Length = sizeof(sptd);
         sptd.CdbLength = 6;
         sptd.DataIn = SCSI_IOCTL_DATA_IN;
+        sptd.SenseInfoLength = 0;
+        sptd.SenseInfoOffset = 0;
         sptd.DataTransferLength = sizeof(page83);
+        sptd.TimeoutValue = 30;
         sptd.DataBuffer = page83;
         sptd.Cdb[0] = 0x12;
         sptd.Cdb[1] = 0x01;

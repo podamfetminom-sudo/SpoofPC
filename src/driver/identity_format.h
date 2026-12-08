@@ -110,15 +110,16 @@ BOOLEAN DiskFltIdentityApplySerialField(
 #define DISKFLT_VPD_CODE_SET_ASCII  1   // Code Set: 1 = ASCII, 2 = binary
 #define DISKFLT_VPD_TYPE_T10_ID     1   // Designator type: T10 vendor ID
 
-// Патчит VPD 0x80: строка после заголовка заменяется синтетическим
-// серийником той же длины (хвост добивается пробелами), байт page length не
-// меняется. FALSE - это не 0x80, строка не распознана или ответ короче
-// заголовка.
-BOOLEAN DiskFltIdentitySpoofVpdPage80(
+// Пишет в VPD 0x80 уже готовое значение: строка после заголовка заменяется
+// серийником (хвост добивается пробелами, длинное значение режется по месту),
+// байт page length не меняется. FALSE - это не 0x80, страница короче
+// заголовка или готового значения нет. Генерации здесь нет: значение строится
+// один раз на устройство.
+BOOLEAN DiskFltIdentityWriteVpdPage80(
     _Inout_updates_(Length) UCHAR *Page,
     _In_ ULONG Length,
-    _In_ ULONG DeviceKey,
-    _In_ ULONG Seed);
+    _In_reads_(SerialLength) const UCHAR *Serial,
+    _In_ ULONG SerialLength);
 
 // Патчит T10 vendor id в VPD 0x83. Дескрипторы: CodeSet(1), Type(1),
 // Reserved(1), DesignatorSize(1), payload. Вендор (8 байт) остаётся, хвост

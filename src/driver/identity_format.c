@@ -170,7 +170,9 @@ BOOLEAN DiskFltIdentityBuildSerial(
         alphabetSize = (ULONG)(sizeof(DiskFltIdentityHex) - 1);
         // OUI (первые 6 символов) для hex-серийника - заводская привязка, её
         // подмена ломает узнаваемость модели без всякой пользы для целей.
-        if (length > DISKFLT_IDENTITY_OUI_CHARS) {
+        // Порог тот же, что у префикса серии: если после OUI под генерацию
+        // остаётся меньше четырёх символов, генерируется всё.
+        if (length >= DISKFLT_IDENTITY_OUI_CHARS + DISKFLT_IDENTITY_SERIAL_MIN) {
             fixed = DISKFLT_IDENTITY_OUI_CHARS;
         }
     } else if (!hasDigit) {
@@ -427,18 +429,17 @@ ULONG DiskFltIdentityApplyVendorIdTail(
     return patched;
 }
 
-BOOLEAN DiskFltIdentitySpoofVpdPage80(
+BOOLEAN DiskFltIdentityWriteVpdPage80(
     _Inout_updates_(Length) UCHAR *Page,
     _In_ ULONG Length,
-    _In_ ULONG DeviceKey,
-    _In_ ULONG Seed)
+    _In_reads_(SerialLength) const UCHAR *Serial,
+    _In_ ULONG SerialLength)
 {
-    UCHAR serial[DISKFLT_IDENTITY_SERIAL_MAX];
-    ULONG serialLength = 0;
     ULONG dataLength;
     ULONG i;
 
-    if (Page == NULL || Length <= DISKFLT_VPD_HEADER) {
+    if (Page == NULL || Serial == NULL || SerialLength == 0 ||
+        Length <= DISKFLT_VPD_HEADER) {
         return FALSE;
     }
     if (Page[1] != 0x80) {
@@ -449,8 +450,6 @@ BOOLEAN DiskFltIdentitySpoofVpdPage80(
     // тому, что есть (короткий ответ - обычное дело для длинного серийника).
     dataLength = Page[3];
     if (dataLength == 0 || dataLength > Length - DISKFLT_VPD_HEADER) {
-        // Ответ пришёл короче запрошенного (Resid > 0): режем по факту и
-        // пишем в page length столько, сколько реально есть.
         dataLength = Length - DISKFLT_VPD_HEADER;
         Page[3] = (UCHAR)((dataLength > 0xFF) ? 0xFF : dataLength);
     }
@@ -458,16 +457,10 @@ BOOLEAN DiskFltIdentitySpoofVpdPage80(
         return FALSE;
     }
 
-    if (!DiskFltIdentityBuildSerial(DeviceKey, Seed,
-                                    Page + DISKFLT_VPD_HEADER, dataLength,
-                                    serial, &serialLength)) {
-        return FALSE;
-    }
-
-    // Синтетик всегда не короче минимума и не длиннее реального, поэтому
-    // page length не меняется: остаток добивается пробелами, как в ATA.
+    // Готовое значение не длиннее реального, поэтому page length не растёт;
+    // длиннее неожиданно оказалось - режем по месту, а не пропускаем.
     for (i = 0; i < dataLength; i++) {
-        Page[DISKFLT_VPD_HEADER + i] = (i < serialLength) ? serial[i] : ' ';
+        Page[DISKFLT_VPD_HEADER + i] = (i < SerialLength) ? Serial[i] : ' ';
     }
     return TRUE;
 }
