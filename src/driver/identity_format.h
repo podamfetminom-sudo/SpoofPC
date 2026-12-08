@@ -24,6 +24,23 @@
 #define DISKFLT_ATA_SERIAL_MAX          20
 #define DISKFLT_ATA_CHECKSUM_OFFSET     510
 
+// Цепочка STORAGE_IDENTIFIER внутри STORAGE_DEVICE_ID_DESCRIPTOR (ntddstor.h).
+// Раскладка продублирована числами, чтобы правила обхода проверялись тестами
+// без WDK: CodeSet(4), Type(4), IdentifierSize(2), NextOffset(2),
+// Association(4), затем Identifier[IdentifierSize]. NextOffset считается от
+// начала текущей структуры, 0 - конец цепочки.
+#define DISKFLT_IDS_DESC_HEADER   12   // Version, Size, NumberIdentifiers
+#define DISKFLT_IDS_IDENT_HEADER  16
+#define DISKFLT_IDS_MAX_STEPS     32
+
+// TRUE, если цепочка, начатая по Offset от начала ответа Length, целиком
+// лежит в границах дескриптора, не зациклена и ни у одного идентификатора
+// IdentifierSize не равен нулю. FALSE - ответ DUID не трогаем.
+BOOLEAN DiskFltIdentityValidateIdChain(
+    _In_reads_(Length) const UCHAR *Buffer,
+    _In_ ULONG Length,
+    _In_ ULONG Offset);
+
 // Выводит синтетический серийник из ключа устройства и соли профиля.
 // Наблюдаемая строка задаёт только длину и алфавит: один и тот же диск даёт
 // одно значение на всех путях доступа, даже если стек отдаёт на них разные

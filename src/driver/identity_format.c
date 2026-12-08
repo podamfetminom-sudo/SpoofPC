@@ -210,6 +210,78 @@ BOOLEAN DiskFltIdentityApplySerialField(
     return TRUE;
 }
 
+static ULONG DiskFltIdentityReadUlong(
+    _In_reads_(4) const UCHAR *Data)
+{
+    return (ULONG)Data[0] |
+           ((ULONG)Data[1] << 8) |
+           ((ULONG)Data[2] << 16) |
+           ((ULONG)Data[3] << 24);
+}
+
+static ULONG DiskFltIdentityReadUshort(
+    _In_reads_(2) const UCHAR *Data)
+{
+    return (ULONG)Data[0] | ((ULONG)Data[1] << 8);
+}
+
+BOOLEAN DiskFltIdentityValidateIdChain(
+    _In_reads_(Length) const UCHAR *Buffer,
+    _In_ ULONG Length,
+    _In_ ULONG Offset)
+{
+    ULONG descriptorSize;
+    ULONG end;
+    ULONG current;
+    ULONG steps;
+
+    if (Buffer == NULL || Offset >= Length) {
+        return FALSE;
+    }
+    if (Length - Offset < DISKFLT_IDS_DESC_HEADER) {
+        return FALSE;
+    }
+    descriptorSize = DiskFltIdentityReadUlong(Buffer + Offset + 4);
+    if (descriptorSize < DISKFLT_IDS_DESC_HEADER ||
+        descriptorSize > Length - Offset) {
+        return FALSE;
+    }
+    end = Offset + descriptorSize;
+
+    current = Offset + DISKFLT_IDS_DESC_HEADER;
+    for (steps = 0; steps < DISKFLT_IDS_MAX_STEPS; steps++) {
+        ULONG next;
+        ULONG identifierSize;
+
+        if (current >= end) {
+            // Ровно на границе дескриптора цепочка может кончиться и без
+            // NextOffset == 0: тогда Size описывает её целиком.
+            return current == end;
+        }
+        if (end - current < DISKFLT_IDS_IDENT_HEADER) {
+            return FALSE;
+        }
+        identifierSize = DiskFltIdentityReadUshort(Buffer + current + 8);
+        if (identifierSize == 0) {
+            return FALSE;
+        }
+        if (identifierSize > end - current - DISKFLT_IDS_IDENT_HEADER) {
+            return FALSE;
+        }
+        next = DiskFltIdentityReadUshort(Buffer + current + 10);
+        if (next == 0) {
+            return TRUE;
+        }
+        // NextOffset - от текущей структуры: шаг обязан идти вперёд и
+        // оставаться внутри дескриптора.
+        if (next > end - current) {
+            return FALSE;
+        }
+        current += next;
+    }
+    return FALSE;   // слишком длинная цепочка или петля
+}
+
 // В ATA каждый байт слова лежит старшим вперёд, поэтому пары байт меняются
 // местами: иначе серийник читается "перекрученным" по два символа.
 VOID DiskFltIdentityAtaReadSerial(

@@ -205,6 +205,106 @@ static void TestSerial(void)
           "не печатный ASCII не подменяется");
 }
 
+static void PutUlong(UCHAR *Data, ULONG Value)
+{
+    Data[0] = (UCHAR)(Value & 0xFF);
+    Data[1] = (UCHAR)((Value >> 8) & 0xFF);
+    Data[2] = (UCHAR)((Value >> 16) & 0xFF);
+    Data[3] = (UCHAR)((Value >> 24) & 0xFF);
+}
+
+static void PutUshort(UCHAR *Data, ULONG Value)
+{
+    Data[0] = (UCHAR)(Value & 0xFF);
+    Data[1] = (UCHAR)((Value >> 8) & 0xFF);
+}
+
+// STORAGE_DEVICE_ID_DESCRIPTOR с двумя идентификаторами: ASCII VendorId (8
+// байт) и бинарный EUI64 (4 байта). Серийника диска в цепочке нет и быть не
+// может: DUID собирает её из page 0x83, поэтому проверяется только обход.
+static ULONG BuildIdDescriptor(UCHAR *Buffer, ULONG Offset)
+{
+    ULONG first = Offset + DISKFLT_IDS_DESC_HEADER;
+    ULONG second = first + DISKFLT_IDS_IDENT_HEADER + 8;
+    ULONG end = second + DISKFLT_IDS_IDENT_HEADER + 4;
+
+    memset(Buffer, 0, 512);
+    PutUlong(Buffer + Offset, 1);                   // Version
+    PutUlong(Buffer + Offset + 4, end - Offset);    // Size
+    PutUlong(Buffer + Offset + 8, 2);               // NumberIdentifiers
+
+    PutUlong(Buffer + first, 2);                    // CodeSet = Ascii
+    PutUlong(Buffer + first + 4, 1);                // Type = VendorId
+    PutUshort(Buffer + first + 8, 8);               // IdentifierSize
+    PutUshort(Buffer + first + 10, DISKFLT_IDS_IDENT_HEADER + 8);   // NextOffset
+    memcpy(Buffer + first + DISKFLT_IDS_IDENT_HEADER, "ATA     ", 8);
+
+    PutUlong(Buffer + second, 1);                   // CodeSet = Binary
+    PutUlong(Buffer + second + 4, 2);               // Type = EUI64
+    PutUshort(Buffer + second + 8, 4);              // IdentifierSize
+    PutUshort(Buffer + second + 10, 0);             // конец цепочки
+    return end;
+}
+
+static void TestUniqueIdChain(void)
+{
+    UCHAR buffer[1024];
+    ULONG offset = 20;
+    ULONG end;
+    ULONG current;
+    ULONG i;
+
+    printf("\n== цепочка идентификаторов DUID ==\n");
+
+    end = BuildIdDescriptor(buffer, offset);
+    Check(DiskFltIdentityValidateIdChain(buffer, sizeof(buffer), offset),
+          "VendorId + EUI64: цепочка сходится, конец по NextOffset == 0");
+    Check(DiskFltIdentityValidateIdChain(buffer, end, offset),
+          "граница ответа ровно по Size дескриптора");
+    Check(!DiskFltIdentityValidateIdChain(buffer, end - 1, offset),
+          "дескриптор вылезает за Information - отказ");
+
+    (void)BuildIdDescriptor(buffer, offset);
+    PutUshort(buffer + offset + DISKFLT_IDS_DESC_HEADER + 10, 0xFFF0);
+    Check(!DiskFltIdentityValidateIdChain(buffer, sizeof(buffer), offset),
+          "NextOffset за границей дескриптора - отказ");
+
+    (void)BuildIdDescriptor(buffer, offset);
+    PutUshort(buffer + offset + DISKFLT_IDS_DESC_HEADER + 8, 0);
+    Check(!DiskFltIdentityValidateIdChain(buffer, sizeof(buffer), offset),
+          "IdentifierSize == 0 - отказ");
+
+    (void)BuildIdDescriptor(buffer, offset);
+    PutUshort(buffer + offset + DISKFLT_IDS_DESC_HEADER + 8, 0x4000);
+    Check(!DiskFltIdentityValidateIdChain(buffer, sizeof(buffer), offset),
+          "IdentifierSize больше дескриптора - отказ");
+
+    (void)BuildIdDescriptor(buffer, offset);
+    PutUlong(buffer + offset + 4, 8);
+    Check(!DiskFltIdentityValidateIdChain(buffer, sizeof(buffer), offset),
+          "Size меньше заголовка дескриптора - отказ");
+
+    // Цепочка на 33 идентификатора длиннее потолка обхода.
+    memset(buffer, 0, sizeof(buffer));
+    PutUlong(buffer + offset, 1);
+    PutUlong(buffer + offset + 4, DISKFLT_IDS_DESC_HEADER + 33 * 20);
+    PutUlong(buffer + offset + 8, 33);
+    current = offset + DISKFLT_IDS_DESC_HEADER;
+    for (i = 0; i < 33; i++) {
+        PutUlong(buffer + current, 1);
+        PutUlong(buffer + current + 4, 2);
+        PutUshort(buffer + current + 8, 4);
+        PutUshort(buffer + current + 10, (i == 32) ? 0 : 20);
+        current += 20;
+    }
+    Check(!DiskFltIdentityValidateIdChain(buffer, sizeof(buffer), offset),
+          "33 идентификатора - отказ по потолку обхода");
+    PutUshort(buffer + offset + DISKFLT_IDS_DESC_HEADER + 31 * 20 + 10, 0);
+    PutUlong(buffer + offset + 4, DISKFLT_IDS_DESC_HEADER + 32 * 20);
+    Check(DiskFltIdentityValidateIdChain(buffer, sizeof(buffer), offset),
+          "32 идентификатора - цепочка влезает в потолок");
+}
+
 static void TestDescriptor(void)
 {
     UCHAR buffer[128];
@@ -280,6 +380,7 @@ int main(void)
 
     TestChecksum();
     TestSerial();
+    TestUniqueIdChain();
     TestDescriptor();
     TestAtaConsistency();
 

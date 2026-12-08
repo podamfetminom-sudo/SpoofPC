@@ -21,6 +21,8 @@
 #include <wdf.h>
 #include <ntddstor.h>
 #include <ntddscsi.h>
+#include <storduid.h>
+#include <devpkey.h>
 
 #include "identity.h"
 
@@ -199,21 +201,23 @@ static PDISKFLT_SPOOF_PLAN DiskFltPrepareSpoofPlan(
     return plan;
 }
 
-// Подменяет серийник в STORAGE_DEVICE_DESCRIPTOR. Место под строку уже занято
-// настоящим серийником, поэтому синтетический берётся той же длины: ничего не
-// сдвигается, а Size ответа остаётся верным. Пустая строка, отсутствие нуля
-// или не печатные символы - это не серийник, ответ уходит без изменений.
-static BOOLEAN DiskFltSpoofStorageDescriptor(
-    _In_ WDFREQUEST Request,
-    _In_ ULONG_PTR Information,
+// Подменяет серийник в STORAGE_DEVICE_DESCRIPTOR, лежащем по адресу Buffer.
+// Место под строку уже занято настоящим серийником, поэтому синтетический
+// берётся той же длины: ничего не сдвигается, а Size ответа остаётся верным.
+// Пустая строка, отсутствие нуля или не печатные символы - это не серийник,
+// ответ уходит без изменений.
+//
+// Функция вызывается из двух мест: из StorageDeviceProperty и из вложенного
+// дескриптора внутри StorageDeviceUniqueIdProperty. Одна точка значит, что
+// оба пути всегда дают одно и то же значение.
+static BOOLEAN DiskFltSpoofDeviceDescriptor(
+    _Inout_updates_(ValidLength) PUCHAR Buffer,
+    _In_ ULONG ValidLength,
     _In_ const DISKFLT_SPOOF_PLAN *Plan)
 {
-    PVOID outputBuffer = NULL;
-    size_t outputLength = 0;
-    const STORAGE_DEVICE_DESCRIPTOR *descriptor;
+    STORAGE_DEVICE_DESCRIPTOR *descriptor;
     PUCHAR serialField;
     ULONG serialOffset;
-    ULONG validLength;
     ULONG available;
     ULONG realLength = 0;
     ULONG serialLength = 0;
@@ -222,33 +226,25 @@ static BOOLEAN DiskFltSpoofStorageDescriptor(
     CHAR realPrint[DISKFLT_SERIAL_PRINT_MAX + 1];
     CHAR serialPrint[DISKFLT_IDENTITY_SERIAL_MAX + 1];
 
-    if (!NT_SUCCESS(WdfRequestRetrieveOutputBuffer(Request,
-                                                   sizeof(STORAGE_DEVICE_DESCRIPTOR),
-                                                   &outputBuffer,
-                                                   &outputLength)) ||
-        outputBuffer == NULL) {
-        return FALSE;
-    }
-    // PropertyExistsQuery отвечает Information == 0, дальше он не пройдёт:
-    // правка отсекается по размеру, а не по статусу запроса.
-    if (Information < sizeof(STORAGE_DEVICE_DESCRIPTOR)) {
+    if (Buffer == NULL || ValidLength < sizeof(STORAGE_DEVICE_DESCRIPTOR)) {
         return FALSE;
     }
 
-    descriptor = (const STORAGE_DEVICE_DESCRIPTOR *)outputBuffer;
-    validLength = (Information > outputLength) ? (ULONG)outputLength : (ULONG)Information;
+    descriptor = (STORAGE_DEVICE_DESCRIPTOR *)Buffer;
+    // Size самого дескриптора может быть меньше того, что отдал драйвер:
+    // дальше его границ ничего своего нет.
     if (descriptor->Size >= sizeof(STORAGE_DEVICE_DESCRIPTOR) &&
-        descriptor->Size <= validLength) {
-        validLength = descriptor->Size;
+        descriptor->Size <= ValidLength) {
+        ValidLength = descriptor->Size;
     }
 
     serialOffset = descriptor->SerialNumberOffset;
-    if (serialOffset < sizeof(STORAGE_DEVICE_DESCRIPTOR) || serialOffset >= validLength) {
+    if (serialOffset < sizeof(STORAGE_DEVICE_DESCRIPTOR) || serialOffset >= ValidLength) {
         return FALSE;
     }
 
-    serialField = (PUCHAR)outputBuffer + serialOffset;
-    available = validLength - serialOffset;
+    serialField = Buffer + serialOffset;
+    available = ValidLength - serialOffset;
 
     // Копия настоящего значения для журнала: ApplySerialField пишет поверх.
     while (realLength < available &&
@@ -280,6 +276,92 @@ static BOOLEAN DiskFltSpoofStorageDescriptor(
     DbgPrint(DISKFLT_TAG "query spoof: serial \"%s\" -> \"%s\" (offset 0x%lX)\n",
              realPrint, serialPrint, serialOffset);
     return TRUE;
+}
+
+// Response на StorageDeviceProperty: буфер ответа забирается у запроса,
+// граница берётся по Information.
+static BOOLEAN DiskFltSpoofStorageDescriptor(
+    _In_ WDFREQUEST Request,
+    _In_ ULONG_PTR Information,
+    _In_ const DISKFLT_SPOOF_PLAN *Plan)
+{
+    PVOID outputBuffer = NULL;
+    size_t outputLength = 0;
+    ULONG validLength;
+
+    if (!NT_SUCCESS(WdfRequestRetrieveOutputBuffer(Request,
+                                                   sizeof(STORAGE_DEVICE_DESCRIPTOR),
+                                                   &outputBuffer,
+                                                   &outputLength)) ||
+        outputBuffer == NULL) {
+        return FALSE;
+    }
+    // PropertyExistsQuery отвечает Information == 0, дальше он не пройдёт:
+    // правка отсекается по размеру, а не по статусу запроса.
+    if (Information < sizeof(STORAGE_DEVICE_DESCRIPTOR)) {
+        return FALSE;
+    }
+
+    validLength = (Information > outputLength) ? (ULONG)outputLength : (ULONG)Information;
+    return DiskFltSpoofDeviceDescriptor((PUCHAR)outputBuffer, validLength, Plan);
+}
+
+// Response на StorageDeviceUniqueIdProperty (DUID, storduid.h).
+//
+// DUID - пять ULONG заголовка и смещения на три вложенные структуры.
+// Серийник диска есть только во вложенном STORAGE_DEVICE_DESCRIPTOR
+// (StorageDeviceOffset): цепочка идентификаторов (StorageDeviceIdOffset)
+// содержит designators из VPD 0x83 (EUI64, имя порта, vendor id) и серийника
+// устройства в ней нет, поэтому её только проверяем на целостность. Битая
+// цепочка - ответ не трогаем целиком: подменять серийник в наполовину
+// разобранном блоке нельзя. Подпись разметки (DriveLayoutSignatureOffset) -
+// стадия 5, здесь не трогается.
+static BOOLEAN DiskFltSpoofUniqueIdentifier(
+    _In_ WDFREQUEST Request,
+    _In_ ULONG_PTR Information,
+    _In_ const DISKFLT_SPOOF_PLAN *Plan)
+{
+    PVOID outputBuffer = NULL;
+    size_t outputLength = 0;
+    PSTORAGE_DEVICE_UNIQUE_IDENTIFIER duid;
+    ULONG validLength;
+
+    if (!NT_SUCCESS(WdfRequestRetrieveOutputBuffer(
+            Request, sizeof(STORAGE_DEVICE_UNIQUE_IDENTIFIER),
+            &outputBuffer, &outputLength)) ||
+        outputBuffer == NULL) {
+        return FALSE;
+    }
+    if (Information < sizeof(STORAGE_DEVICE_UNIQUE_IDENTIFIER)) {
+        return FALSE;
+    }
+
+    duid = (PSTORAGE_DEVICE_UNIQUE_IDENTIFIER)outputBuffer;
+    validLength = (Information > outputLength) ? (ULONG)outputLength : (ULONG)Information;
+    if (duid->Version != DUID_VERSION_1 ||
+        duid->Size < sizeof(*duid) ||
+        duid->Size > validLength) {
+        return FALSE;
+    }
+    validLength = duid->Size;
+
+    if (duid->StorageDeviceIdOffset != 0 &&
+        !DiskFltIdentityValidateIdChain((const UCHAR *)outputBuffer,
+                                        validLength,
+                                        duid->StorageDeviceIdOffset)) {
+        DbgPrint(DISKFLT_TAG "duid spoof: цепочка идентификаторов не сходится, "
+                 "ответ не меняем\n");
+        return FALSE;
+    }
+
+    if (duid->StorageDeviceOffset < sizeof(*duid) ||
+        duid->StorageDeviceOffset >= validLength) {
+        return FALSE;
+    }
+
+    return DiskFltSpoofDeviceDescriptor((PUCHAR)outputBuffer + duid->StorageDeviceOffset,
+                                        validLength - duid->StorageDeviceOffset,
+                                        Plan);
 }
 
 // Подменяет серийник в готовом блоке IDENTIFY DEVICE (512 байт).
@@ -455,12 +537,20 @@ static VOID DiskFltStorageQueryComplete(
                                                      sizeof(STORAGE_PROPERTY_QUERY),
                                                      &inputBuffer,
                                                      &inputUsed)) &&
-            inputBuffer != NULL &&
-            ((const STORAGE_PROPERTY_QUERY *)inputBuffer)->PropertyId ==
-                StorageDeviceProperty) {
-            DiskFltStorageDescriptorResponse(Request,
+            inputBuffer != NULL) {
+            const STORAGE_PROPERTY_QUERY *query =
+                (const STORAGE_PROPERTY_QUERY *)inputBuffer;
+
+            if (query->PropertyId == StorageDeviceProperty) {
+                DiskFltStorageDescriptorResponse(Request,
+                                                 Params->IoStatus.Information,
+                                                 (PDISKFLT_SPOOF_PLAN)Context);
+            } else if (query->PropertyId == StorageDeviceUniqueIdProperty &&
+                       Context != NULL) {
+                DiskFltSpoofUniqueIdentifier(Request,
                                              Params->IoStatus.Information,
                                              (PDISKFLT_SPOOF_PLAN)Context);
+            }
         }
     }
 
@@ -820,20 +910,8 @@ static VOID DiskFltEvtDeviceCleanup(
 // содержит путь порта: перенос накопителя в другой порт ключ меняет, а
 // соседняя флешка - нет.
 //
-// Значение DEVPKEY_Device_InstanceId (devpkey.h: GUID и PID 256) выписано
-// здесь целиком, чтобы не зависеть от DEFINE_DEVPROPKEY и порядка заголовков.
-static const DEVPROPKEY DiskFltDeviceInstanceIdKey = {
-    { 0x78c34fc8, 0x104a, 0x4aca,
-      { 0x9e, 0xa4, 0x52, 0x4d, 0x52, 0x99, 0x6e, 0x57 } },
-    256
-};
-
-// instance id короче 200 символов; буфер с запасом на завершающий ноль.
-#define DISKFLT_INSTANCE_ID_CHARS 200
-
-// LOCALE_NEUTRAL (0x00): свойство языконезависимое. Константа живёт в
-// winnls.h, которого в kernel-сборке нет, а значение стабильно.
-#define DISKFLT_LOCALE_NEUTRAL 0
+// DEVPKEY_Device_InstanceId приходит из devpkey.h, который есть в WDK:
+// константу больше держать здесь не нужно.
 
 static ULONG DiskFltHashInstanceId(
     _In_ const UNICODE_STRING *InstanceId)
@@ -863,42 +941,53 @@ static NTSTATUS DiskFltEvtDevicePrepareHardware(
     _In_ WDFCMRESLIST ResourcesTranslated)
 {
     PDISKFLT_DEVICE_CONTEXT context = DiskFltGetDeviceContext(Device);
-    WCHAR instanceId[DISKFLT_INSTANCE_ID_CHARS];
-    UNICODE_STRING instance;
+    WDF_DEVICE_PROPERTY_DATA property;
+    WDFMEMORY memory = NULL;
     DEVPROPTYPE type = 0;
-    ULONG required = 0;
+    UNICODE_STRING instance;
+    PVOID buffer;
+    size_t bufferLength = 0;
     NTSTATUS status;
 
     UNREFERENCED_PARAMETER(ResourcesRaw);
     UNREFERENCED_PARAMETER(ResourcesTranslated);
 
-    RtlZeroMemory(instanceId, sizeof(instanceId));
-    status = IoGetDevicePropertyData(WdfDeviceWdmGetPhysicalDevice(Device),
-                                     &DiskFltDeviceInstanceIdKey,
-                                     DISKFLT_LOCALE_NEUTRAL,
-                                     0,
-                                     (ULONG)(sizeof(instanceId) - sizeof(WCHAR)),
-                                     instanceId,
-                                     &required,
-                                     &type);
-    if (!NT_SUCCESS(status) || type != DEVPROP_TYPE_STRING ||
-        required <= sizeof(WCHAR) || required > (ULONG)sizeof(instanceId)) {
-        // Ключа нет: синтетический серийник будет выведен из наблюдаемой
-        // строки, и согласованность путей уже не гарантируется.
-        context->DeviceKey = 0;
-        DbgPrint(DISKFLT_TAG "device key: instance id недоступен "
-                 "(0x%08lX), ключом станет наблюдаемая строка\n", status);
-        return STATUS_SUCCESS;
+    // Один вызов вместо двух: размер и данные отдаёт сама WDF, а ключ
+    // свойства берётся из devpkey.h. Устройство, а не PDO: для фильтра это
+    // тот же devnode, но без ручного WdfDeviceWdmGetPhysicalDevice.
+    WDF_DEVICE_PROPERTY_DATA_INIT(&property, &DEVPKEY_Device_InstanceId);
+    status = WdfDeviceAllocAndQueryPropertyEx(Device,
+                                              &property,
+                                              NonPagedPoolNx,
+                                              WDF_NO_OBJECT_ATTRIBUTES,
+                                              &memory,
+                                              &type);
+    if (NT_SUCCESS(status) && memory != NULL && type == DEVPROP_TYPE_STRING) {
+        buffer = WdfMemoryGetBuffer(memory, &bufferLength);
+        if (buffer != NULL &&
+            bufferLength > sizeof(WCHAR) &&
+            bufferLength <= 0xFFFF &&
+            (bufferLength % sizeof(WCHAR)) == 0) {
+            // Строка приходит с завершающим нулём: в хэш идёт только текст.
+            instance.Buffer = buffer;
+            instance.Length = (USHORT)(bufferLength - sizeof(WCHAR));
+            instance.MaximumLength = (USHORT)bufferLength;
+            context->DeviceKey = DiskFltHashInstanceId(&instance);
+            DbgPrint(DISKFLT_TAG "device key: %wZ -> 0x%08lX\n",
+                     &instance, context->DeviceKey);
+            WdfObjectDelete(memory);
+            return STATUS_SUCCESS;
+        }
     }
 
-    // required включает завершающий ноль: в хэш идёт только текст.
-    instance.Buffer = instanceId;
-    instance.Length = (USHORT)(required - sizeof(WCHAR));
-    instance.MaximumLength = (USHORT)sizeof(instanceId);
-    context->DeviceKey = DiskFltHashInstanceId(&instance);
-
-    DbgPrint(DISKFLT_TAG "device key: %wZ -> 0x%08lX\n",
-             &instance, context->DeviceKey);
+    // Ключа нет: синтетический серийник будет выведен из наблюдаемой строки,
+    // и согласованность путей уже не гарантируется.
+    context->DeviceKey = 0;
+    DbgPrint(DISKFLT_TAG "device key: instance id недоступен "
+             "(0x%08lX), ключом станет наблюдаемая строка\n", status);
+    if (memory != NULL) {
+        WdfObjectDelete(memory);
+    }
     return STATUS_SUCCESS;
 }
 
