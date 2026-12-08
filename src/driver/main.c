@@ -66,39 +66,40 @@ static VOID DiskFltEvtControlDeviceControl(
     switch (IoControlCode) {
     case SPOOF_IOCTL_QUERY_EVENTS: {
         PSPOOF_EVENT_QUERY query = NULL;
-        ULONG capacity;
-        ULONG count = 0;
-        LONGLONG nextSequence = 0;
+        PSPOOF_EVENT_RESPONSE response = NULL;
+        ULONG capacity, count = 0, historyLost = 0;
+        LONGLONG nextSequence = 0, firstSequence = 0;
+        size_t headerSize = FIELD_OFFSET(SPOOF_EVENT_RESPONSE, Events);
 
         if (InputBufferLength < sizeof(*query) ||
-            OutputBufferLength < sizeof(SPOOF_EVENT)) {
+            OutputBufferLength < headerSize + sizeof(SPOOF_EVENT)) {
             status = STATUS_BUFFER_TOO_SMALL;
             break;
         }
         status = WdfRequestRetrieveInputBuffer(Request, sizeof(*query),
                                                &buffer, &used);
-        if (!NT_SUCCESS(status)) {
-            break;
-        }
+        if (!NT_SUCCESS(status)) break;
         query = (PSPOOF_EVENT_QUERY)buffer;
         if (query->Version != SPOOF_PROTOCOL_VERSION) {
             status = STATUS_REVISION_MISMATCH;
             break;
         }
-        capacity = (ULONG)(OutputBufferLength / sizeof(SPOOF_EVENT));
-        if (query->Capacity != 0 && query->Capacity < capacity) {
-            capacity = query->Capacity;
-        }
-        status = WdfRequestRetrieveOutputBuffer(Request,
-                                                 capacity * sizeof(SPOOF_EVENT),
-                                                 &buffer, &used);
-        if (!NT_SUCCESS(status)) {
-            break;
-        }
-        status = SpoofEventQuery((PSPOOF_EVENT)buffer, capacity,
-                                 query->SinceSequence, &count, &nextSequence);
+        capacity = (ULONG)((OutputBufferLength - headerSize) / sizeof(SPOOF_EVENT));
+        if (query->Capacity != 0 && query->Capacity < capacity) capacity = query->Capacity;
+        status = WdfRequestRetrieveOutputBuffer(Request, headerSize + capacity * sizeof(SPOOF_EVENT),
+                                                &buffer, &used);
+        if (!NT_SUCCESS(status)) break;
+        response = (PSPOOF_EVENT_RESPONSE)buffer;
+        status = SpoofEventQuery(response->Events, capacity, query->SinceSequence,
+                                 &count, &nextSequence, &firstSequence, &historyLost);
         if (NT_SUCCESS(status)) {
-            information = count * sizeof(SPOOF_EVENT);
+            response->Version = SPOOF_PROTOCOL_VERSION;
+            response->Count = count;
+            response->FirstSequence = firstSequence;
+            response->LastSequence = nextSequence;
+            response->HistoryLost = historyLost;
+            response->ReaderLost = 0;
+            information = headerSize + count * sizeof(SPOOF_EVENT);
         }
         break;
     }
