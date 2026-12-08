@@ -48,6 +48,11 @@ typedef struct _DISKFLT_STATS {
 
 // identity.c: состояние профиля и его хранение в реестре.
 //
+// Прототипы нужны только драйверу: в user mode нет ни NTSTATUS, ни
+// UNICODE_STRING, а клиенту (profile.c) из этого заголовка нужны лишь коды
+// IOCTL и раскладка профиля.
+#if defined(_KERNEL_MODE) || defined(DISKFLT_KERNEL)
+
 // Initialize и Load вызываются только из DriverEntry на PASSIVE_LEVEL.
 // RegistryPath - ключ сервиса; параметры лежат в подразделе Parameters.
 VOID DiskFltIdentityInitialize(
@@ -66,3 +71,5 @@ NTSTATUS DiskFltIdentitySetProfile(
     _In_ const DISKFLT_PROFILE *Profile);
 
 VOID DiskFltIdentityClearProfile(VOID);
+
+#endif  // _KERNEL_MODE || DISKFLT_KERNEL
