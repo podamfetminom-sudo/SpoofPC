@@ -15,10 +15,13 @@ VOID SpoofEventInitialize(VOID)
     KeInitializeSpinLock(&SpoofEventLock);
 }
 
-VOID SpoofEventPublish(ULONG Source, ULONG IoControlCode, ULONG DeviceNumber)
+VOID SpoofEventPublishCompleted(ULONG Source, ULONG IoControlCode, ULONG ProcessId,
+                                   ULONG ThreadId, ULONG DeviceNumber, LONG Status,
+                                   ULONGLONG Information, const CHAR *Serial)
 {
     KIRQL irql;
     SPOOF_EVENT *event;
+    ULONG i;
 
     KeAcquireSpinLock(&SpoofEventLock, &irql);
     if (SpoofNextSequence >= SPOOF_RING_CAPACITY) {
@@ -28,18 +31,23 @@ VOID SpoofEventPublish(ULONG Source, ULONG IoControlCode, ULONG DeviceNumber)
     RtlZeroMemory(event, sizeof(*event));
     event->Sequence = ++SpoofNextSequence;
     KeQuerySystemTime(&event->Timestamp);
-    event->ProcessId = HandleToULong(PsGetCurrentProcessId());
-    event->ThreadId = HandleToULong(PsGetCurrentThreadId());
+    event->ProcessId = ProcessId;
+    event->ThreadId = ThreadId;
+    event->RequestorKnown = (ProcessId != 0) ? 1 : 0;
     event->IoControlCode = IoControlCode;
     event->DeviceNumber = DeviceNumber;
     event->Source = (UCHAR)Source;
-    event->Status = (LONG)STATUS_PENDING;
-    event->Information = 0;
     event->Action = SpoofActionObserved;
-    event->RequestorKnown = 0;
+    event->Status = Status;
+    event->Information = Information;
+    if (Serial != NULL) {
+        for (i = 0; i < SPOOF_SERIAL_MAX - 1 && Serial[i] != '\0'; i++) {
+            event->Original[i] = Serial[i];
+        }
+        event->Original[i] = '\0';
+    }
     KeReleaseSpinLock(&SpoofEventLock, irql);
 }
-
 NTSTATUS SpoofEventQuery(
     PSPOOF_EVENT Events,
     ULONG Capacity,
