@@ -13,6 +13,7 @@
 #include <wdf.h>
 
 #include "identity.h"
+#include "events.h"
 
 #define DISKFLT_TAG "[SpoofPC:DiskFlt] "
 
@@ -137,6 +138,34 @@ static VOID DiskFltEvtControlDeviceControl(
         WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, sizeof(DISKFLT_PROFILE));
         return;
     }
+
+    case IOCTL_DISKFLT_QUERY_EVENTS: {
+        ULONG used = 0;
+
+        if (OutputBufferLength < sizeof(DISKFLT_EVENTS_HEADER)) {
+            WdfRequestComplete(Request, STATUS_BUFFER_TOO_SMALL);
+            return;
+        }
+        status = WdfRequestRetrieveOutputBuffer(Request,
+                                                sizeof(DISKFLT_EVENTS_HEADER),
+                                                &buffer,
+                                                &used);
+        if (!NT_SUCCESS(status) || buffer == NULL) {
+            WdfRequestComplete(Request, status);
+            return;
+        }
+
+        // Влезает столько записей, сколько позволяет буфер клиента; остаток
+        // виден по Recorded и Dropped в заголовке.
+        DiskFltEventsQuery(buffer, OutputBufferLength, &used);
+        WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, used);
+        return;
+    }
+
+    case IOCTL_DISKFLT_CLEAR_EVENTS:
+        DiskFltEventsClear();
+        WdfRequestComplete(Request, STATUS_SUCCESS);
+        return;
 
     default:
         WdfRequestComplete(Request, STATUS_INVALID_DEVICE_REQUEST);

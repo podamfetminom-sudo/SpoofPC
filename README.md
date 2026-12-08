@@ -18,7 +18,9 @@
 | `src/driver/identity.h` | IOCTL-контракт профиля, общий для драйвера и клиента |
 | `src/driver/identity_format.c` | чистые функции: серийник, поле ATA, контрольная сумма |
 | `src/driver/identity_format.h` | пределы и прототипы чистого модуля |
-| `src/usermode/profile.c` | команда `SpoofPC.exe profile show / on / off` |
+| `src/driver/events.c` | кольцевой буфер событий: 512 записей без выделений |
+| `src/driver/events.h` | запись, чтение и очистка буфера событий |
+| `src/usermode/profile.c` | команды `SpoofPC.exe profile show / on / off` и `events` |
 | `src/tests/main.c` | проверки чистого модуля (проект `SpoofCoreTests`) |
 
 Логируются:
@@ -111,6 +113,28 @@ Seed и признак активности сохраняются в
 `IOCTL_DISKFLT_QUERY_PROFILE`) и раскладка профиля лежат в
 `src/driver/identity.h`. SDDL канала — только SYSTEM и Administrators, поэтому
 повышение прав нужно и для `profile show` (манифест exe его и так требует).
+
+### Журнал событий
+
+Кроме `DbgPrint` драйвер держит кольцевой буфер событий: 512 записей в
+статическом массиве, без выделений и блокировок. Номер берётся
+`InterlockedIncrement`, запись перезаписывает самую старую, вытесненные
+считаются в `Dropped`. Пишутся только те пути, где драйвер уже разбирает
+ответ: `IOCTL_STORAGE_QUERY_PROPERTY` (`StorageDeviceProperty`,
+`StorageDeviceUniqueIdProperty`) и `IDENTIFY DEVICE` в обоих ATA-путях; в
+событии — код IOCTL, `PropertyId` (для ATA — код команды), флаги «профиль
+активен»/«ответ изменён» и наблюдаемая строка серийника.
+
+Это нужно для стадий 4-5: на живой машине видно, кто и что читает, не подключая
+отладчик.
+
+```
+SpoofPC.exe events          последние события (до 512)
+SpoofPC.exe events clear    очистить журнал
+```
+
+Запрос отдаёт столько записей, сколько влезает в буфер клиента; `Recorded` и
+`Dropped` в заголовке показывают, было ли что-то потеряно.
 
 ### DUID (`StorageDeviceUniqueIdProperty`)
 

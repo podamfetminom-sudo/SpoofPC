@@ -24,6 +24,7 @@
 #include <storduid.h>
 
 #include "identity.h"
+#include "events.h"
 
 #define DISKFLT_TAG "[SpoofPC:DiskFlt] "
 
@@ -198,6 +199,35 @@ static PDISKFLT_SPOOF_PLAN DiskFltPrepareSpoofPlan(
     plan->DeviceKey = Context->DeviceKey;
     plan->Seed = profile.Seed;
     return plan;
+}
+
+// Код IOCTL, с которым запрос пришёл: completion-рутина его не получает, а в
+// журнале событий без него не понять, какой путь читал диск.
+static ULONG DiskFltRequestIoControl(
+    _In_ WDFREQUEST Request)
+{
+    WDF_REQUEST_PARAMETERS parameters;
+
+    WDF_REQUEST_PARAMETERS_INIT(&parameters);
+    WdfRequestGetParameters(Request, &parameters);
+    if (parameters.Type != WdfRequestTypeDeviceControl) {
+        return 0;
+    }
+    return parameters.Parameters.DeviceIoControl.IoControlCode;
+}
+
+// Длина ASCII-строки без учёта завершающего нуля; буфер не обязан быть
+// строкой - тогда вернётся Max.
+static ULONG DiskFltAsciiLength(
+    _In_reads_(Max) const UCHAR *Text,
+    _In_ ULONG Max)
+{
+    ULONG length = 0;
+
+    while (length < Max && Text[length] != 0) {
+        length++;
+    }
+    return length;
 }
 
 // Подменяет серийник в STORAGE_DEVICE_DESCRIPTOR, лежащем по адресу Buffer.
@@ -498,6 +528,7 @@ static VOID DiskFltStorageDescriptorResponse(
     ULONG serialOffset;
     ULONG validLength;
     ULONG copyLength;
+    ULONG printLength;
     ULONG i;
     CHAR serial[DISKFLT_SERIAL_PRINT_MAX + 1];
 
@@ -550,12 +581,25 @@ static VOID DiskFltStorageDescriptorResponse(
             break;
         }
     }
+    printLength = i;
 
     DbgPrint(DISKFLT_TAG "query property: serial=\"%s\" (offset 0x%lX)\n",
              serial, serialOffset);
 
-    if (Plan != NULL) {
-        DiskFltSpoofStorageDescriptor(Request, Information, Plan);
+    {
+        ULONG flags = 0;
+
+        if (Plan != NULL) {
+            flags |= DISKFLT_EVENT_FLAG_PROFILE;
+            if (DiskFltSpoofStorageDescriptor(Request, Information, Plan)) {
+                flags |= DISKFLT_EVENT_FLAG_SPOOFED;
+            }
+        }
+        DiskFltEventsRecord(DiskFltRequestIoControl(Request),
+                            StorageDeviceProperty,
+                            flags,
+                            (const UCHAR *)serial,
+                            printLength);
     }
 }
 
@@ -585,9 +629,18 @@ static VOID DiskFltStorageQueryComplete(
                                                  (PDISKFLT_SPOOF_PLAN)Context);
             } else if (query->PropertyId == StorageDeviceUniqueIdProperty &&
                        Context != NULL) {
-                DiskFltSpoofUniqueIdentifier(Request,
-                                             Params->IoStatus.Information,
-                                             (PDISKFLT_SPOOF_PLAN)Context);
+                ULONG flags = DISKFLT_EVENT_FLAG_PROFILE;
+
+                if (DiskFltSpoofUniqueIdentifier(Request,
+                                                 Params->IoStatus.Information,
+                                                 (PDISKFLT_SPOOF_PLAN)Context)) {
+                    flags |= DISKFLT_EVENT_FLAG_SPOOFED;
+                }
+                DiskFltEventsRecord(DiskFltRequestIoControl(Request),
+                                    StorageDeviceUniqueIdProperty,
+                                    flags,
+                                    NULL,
+                                    0);
             }
         }
     }
@@ -698,16 +751,28 @@ static VOID DiskFltAtaDirectSerial(
              "serial=\"%s\" (offset 0x%lX от начала MDL, %lu байт)\n",
              IoControlCode, serial, (ULONG)DISKFLT_ATA_SERIAL_OFFSET, blockBytes);
 
-    if (Plan != NULL) {
-        // Для подмены нужен весь блок: серийник 20 байт, но контрольная сумма
-        // считается по всем словам, а не по его куску.
-        if (blockBytes >= DISKFLT_ATA_IDENTIFY_SIZE) {
-            DiskFltSpoofIdentifyBlock((PUCHAR)block, Plan);
-        } else {
-            DbgPrint(DISKFLT_TAG "ata spoof: ioctl=0x%08lX direct, MDL мал "
-                     "для блока IDENTIFY: %lu < %lu байт\n",
-                     IoControlCode, blockBytes, (ULONG)DISKFLT_ATA_IDENTIFY_SIZE);
+    {
+        ULONG flags = 0;
+
+        if (Plan != NULL) {
+            flags |= DISKFLT_EVENT_FLAG_PROFILE;
+            // Для подмены нужен весь блок: серийник 20 байт, но контрольная
+            // сумма считается по всем словам, а не по его куску.
+            if (blockBytes >= DISKFLT_ATA_IDENTIFY_SIZE) {
+                if (DiskFltSpoofIdentifyBlock((PUCHAR)block, Plan)) {
+                    flags |= DISKFLT_EVENT_FLAG_SPOOFED;
+                }
+            } else {
+                DbgPrint(DISKFLT_TAG "ata spoof: ioctl=0x%08lX direct, MDL мал "
+                         "для блока IDENTIFY: %lu < %lu байт\n",
+                         IoControlCode, blockBytes, (ULONG)DISKFLT_ATA_IDENTIFY_SIZE);
+            }
         }
+        DiskFltEventsRecord(IoControlCode,
+                            DISKFLT_ATA_CMD_IDENTIFY,
+                            flags,
+                            (const UCHAR *)serial,
+                            DiskFltAsciiLength((const UCHAR *)serial, DISKFLT_ATA_SERIAL_MAX));
     }
 }
 
@@ -782,8 +847,20 @@ static VOID DiskFltAtaPassThroughResponse(
     DbgPrint(DISKFLT_TAG "ata response: IDENTIFY serial=\"%s\" (offset 0x%lX, слово 10)\n",
              serial, (ULONG)DISKFLT_ATA_SERIAL_OFFSET);
 
-    if (Plan != NULL) {
-        DiskFltSpoofIdentifyBlock(identify, Plan);
+    {
+        ULONG flags = 0;
+
+        if (Plan != NULL) {
+            flags |= DISKFLT_EVENT_FLAG_PROFILE;
+            if (DiskFltSpoofIdentifyBlock(identify, Plan)) {
+                flags |= DISKFLT_EVENT_FLAG_SPOOFED;
+            }
+        }
+        DiskFltEventsRecord(ioControlCode,
+                            DISKFLT_ATA_CMD_IDENTIFY,
+                            flags,
+                            (const UCHAR *)serial,
+                            DiskFltAsciiLength((const UCHAR *)serial, DISKFLT_ATA_SERIAL_MAX));
     }
 }
 

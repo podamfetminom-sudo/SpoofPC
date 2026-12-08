@@ -6,6 +6,9 @@
 //   SpoofPC.exe profile on [seed]   включить подмену
 //   SpoofPC.exe profile off         выключить подмену
 //
+//   SpoofPC.exe events              показать последние события драйвера
+//   SpoofPC.exe events clear        очистить журнал событий
+//
 // Устройство ищется по интерфейсу, а не по имени объекта: так команда не
 // зависит от namespace и от количества дисков в системе. Файл открывается на
 // чтение и запись: IOCTL профиля требуют FILE_WRITE_DATA, их даёт только
@@ -133,6 +136,96 @@ BOOL SpoofCommandProfile(int Argc, wchar_t **Argv)
         ok = FALSE;
     }
 
+    CloseHandle(device);
+    return ok;
+}
+
+// Печатает флаги события словами: по ним видно, был ли профиль включён и
+// изменил ли драйвер ответ.
+static const wchar_t *SpoofEventFlags(ULONG Flags)
+{
+    if ((Flags & DISKFLT_EVENT_FLAG_PROFILE) != 0 &&
+        (Flags & DISKFLT_EVENT_FLAG_SPOOFED) != 0) {
+        return L"подмена";
+    }
+    if ((Flags & DISKFLT_EVENT_FLAG_PROFILE) != 0) {
+        return L"профиль, без правки";
+    }
+    return L"проброс";
+}
+
+BOOL SpoofCommandEvents(int Argc, wchar_t **Argv)
+{
+    const ULONG capacity = DISKFLT_EVENT_CAPACITY;
+    const size_t bytes = sizeof(DISKFLT_EVENTS_HEADER) + capacity * sizeof(DISKFLT_EVENT);
+    DISKFLT_EVENTS_HEADER *header;
+    const DISKFLT_EVENT *entries;
+    DWORD returned = 0;
+    HANDLE device;
+    BOOL clear = FALSE;
+    BOOL ok = TRUE;
+    ULONG i;
+
+    if (Argc > 2) {
+        if (_wcsicmp(Argv[2], L"clear") == 0) {
+            clear = TRUE;
+        } else {
+            LOG_ERROR(L"events принимает только clear, получено \"%s\"", Argv[2]);
+            return FALSE;
+        }
+    }
+
+    device = SpoofProfileOpen();
+    if (device == INVALID_HANDLE_VALUE) {
+        return FALSE;
+    }
+
+    if (clear) {
+        if (!DeviceIoControl(device, IOCTL_DISKFLT_CLEAR_EVENTS, NULL, 0,
+                             NULL, 0, &returned, NULL)) {
+            LOG_ERROR(L"IOCTL_DISKFLT_CLEAR_EVENTS: ошибка %lu", GetLastError());
+            ok = FALSE;
+        } else {
+            LOG_INFO(L"журнал событий очищен");
+        }
+        CloseHandle(device);
+        return ok;
+    }
+
+    header = (DISKFLT_EVENTS_HEADER *)malloc(bytes);
+    if (header == NULL) {
+        LOG_ERROR(L"не удалось выделить буфер под журнал событий");
+        CloseHandle(device);
+        return FALSE;
+    }
+
+    if (!DeviceIoControl(device, IOCTL_DISKFLT_QUERY_EVENTS, NULL, 0,
+                         header, (DWORD)bytes, &returned, NULL)) {
+        LOG_ERROR(L"IOCTL_DISKFLT_QUERY_EVENTS: ошибка %lu", GetLastError());
+        ok = FALSE;
+    } else if (returned < sizeof(DISKFLT_EVENTS_HEADER) ||
+               header->Returned > capacity) {
+        LOG_ERROR(L"драйвер вернул заголовок событий неверного размера: %lu",
+                  (unsigned long)returned);
+        ok = FALSE;
+    } else {
+        entries = (const DISKFLT_EVENT *)(header + 1);
+        LOG_INFO(L"событий: %lu, вытеснено: %lu, ёмкость: %lu",
+                 header->Recorded, header->Dropped, header->Capacity);
+        for (i = 0; i < header->Returned; i++) {
+            LOG_INFO(L"  %lu ioctl=0x%08lX property=%lu %s serial=\"%S\"",
+                     entries[i].Sequence,
+                     entries[i].IoControlCode,
+                     entries[i].PropertyId,
+                     SpoofEventFlags(entries[i].Flags),
+                     entries[i].Serial);
+        }
+        if (header->Returned == 0) {
+            LOG_INFO(L"событий нет: драйвер ещё не видел ни одного запроса");
+        }
+    }
+
+    free(header);
     CloseHandle(device);
     return ok;
 }

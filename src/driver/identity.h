@@ -31,6 +31,36 @@ typedef struct _DISKFLT_STATS {
     ULONG Other;
 } DISKFLT_STATS, *PDISKFLT_STATS;
 
+// Кольцевой буфер событий (events.c): 512 записей в статической памяти, без
+// выделений. На живой машине это единственный способ увидеть, что именно
+// читают потребители выше по стеку и что драйвер подменил: без него стадии
+// 4-5 отлаживаются вслепую. Запись перезаписывает самую старую.
+#define DISKFLT_EVENT_CAPACITY    512
+#define DISKFLT_EVENT_SERIAL_MAX  20
+
+#define DISKFLT_EVENT_FLAG_PROFILE   0x00000001  // профиль был активен
+#define DISKFLT_EVENT_FLAG_SPOOFED   0x00000002  // ответ изменён
+
+// PropertyId для ATA-пути и прочих не-свойств: 0xFFFFFFFF.
+typedef struct _DISKFLT_EVENT {
+    ULONG Sequence;                             // 1, 2, 3... порядок записи
+    ULONG IoControlCode;
+    ULONG PropertyId;                           // Storage_* или 0xFFFFFFFF
+    ULONG Flags;                                // DISKFLT_EVENT_FLAG_*
+    UCHAR Serial[DISKFLT_EVENT_SERIAL_MAX];     // наблюдаемая строка (ASCII)
+} DISKFLT_EVENT, *PDISKFLT_EVENT;
+
+// Заголовок ответа QUERY_EVENTS; за ним идут Returned записей подряд (от
+// старых к новым), но не больше, чем влезло в буфер вызывающего.
+typedef struct _DISKFLT_EVENTS_HEADER {
+    ULONG Capacity;
+    ULONG Recorded;   // всего записано с момента загрузки или очистки
+    ULONG Dropped;    // сколько записей вытеснено переполнением
+    ULONG Returned;
+} DISKFLT_EVENTS_HEADER, *PDISKFLT_EVENTS_HEADER;
+
+#define DISKFLT_EVENT_PROPERTY_NONE 0xFFFFFFFF
+
 // Канал управления: единственный control-device драйвера.
 #define IOCTL_DISKFLT_QUERY_STATS \
     CTL_CODE(FILE_DEVICE_DISK, 0x0801, METHOD_BUFFERED, FILE_READ_DATA)
@@ -40,6 +70,10 @@ typedef struct _DISKFLT_STATS {
     CTL_CODE(FILE_DEVICE_DISK, 0x0803, METHOD_BUFFERED, FILE_WRITE_DATA)
 #define IOCTL_DISKFLT_QUERY_PROFILE \
     CTL_CODE(FILE_DEVICE_DISK, 0x0804, METHOD_BUFFERED, FILE_READ_DATA)
+#define IOCTL_DISKFLT_QUERY_EVENTS \
+    CTL_CODE(FILE_DEVICE_DISK, 0x0805, METHOD_BUFFERED, FILE_READ_DATA)
+#define IOCTL_DISKFLT_CLEAR_EVENTS \
+    CTL_CODE(FILE_DEVICE_DISK, 0x0806, METHOD_BUFFERED, FILE_WRITE_DATA)
 
 // GUID интерфейса канала: {6C1F4A82-3D77-4E1B-9C5A-2E8B7F0D4A13}. Значение
 // задано макросом, чтобы драйвер и клиент не разошлись при правке.

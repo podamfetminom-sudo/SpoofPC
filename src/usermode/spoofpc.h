@@ -75,6 +75,9 @@ BOOL SpoofVerifyFile(const wchar_t *Path, wchar_t *Reason, size_t ReasonChars);
 // profile.c: профиль подмены через канал управления драйвера.
 BOOL SpoofCommandProfile(int Argc, wchar_t **Argv);
 
+// profile.c: кольцевой буфер событий драйвера (что именно читают потребители).
+BOOL SpoofCommandEvents(int Argc, wchar_t **Argv);
+
 // install.c
 BOOL SpoofIsElevated(void);
 BOOL SpoofTestsigningEnabled(BOOL *Enabled);

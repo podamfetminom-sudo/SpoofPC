@@ -56,10 +56,12 @@
     <ClCompile Include="..\src\driver\diskflt.c" />
     <ClCompile Include="..\src\driver\identity.c" />
     <ClCompile Include="..\src\driver\identity_format.c" />
+    <ClCompile Include="..\src\driver\events.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\src\driver\identity.h" />
     <ClInclude Include="..\src\driver\identity_format.h" />
+    <ClInclude Include="..\src\driver\events.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\src\driver\SpoofCore.inf" />
