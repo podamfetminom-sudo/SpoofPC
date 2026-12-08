@@ -22,7 +22,6 @@
 #include <ntddstor.h>
 #include <ntddscsi.h>
 #include <storduid.h>
-#include <devpkey.h>
 
 #include "identity.h"
 
@@ -910,8 +909,14 @@ static VOID DiskFltEvtDeviceCleanup(
 // содержит путь порта: перенос накопителя в другой порт ключ меняет, а
 // соседняя флешка - нет.
 //
-// DEVPKEY_Device_InstanceId приходит из devpkey.h, который есть в WDK:
-// константу больше держать здесь не нужно.
+// DEVPKEY_Device_InstanceId. devpkey.h даёт только объявление (extern), в
+// kernel-сборке это LNK2001, поэтому ключ определён здесь целиком; значения
+// списаны из devpkey.h один в один (GUID и PID 256).
+static const DEVPROPKEY DiskFltDeviceInstanceIdKey = {
+    { 0x78c34fc8, 0x104a, 0x4aca,
+      { 0x9e, 0xa4, 0x52, 0x4d, 0x52, 0x99, 0x6e, 0x57 } },
+    256
+};
 
 static ULONG DiskFltHashInstanceId(
     _In_ const UNICODE_STRING *InstanceId)
@@ -955,7 +960,7 @@ static NTSTATUS DiskFltEvtDevicePrepareHardware(
     // Один вызов вместо двух: размер и данные отдаёт сама WDF, а ключ
     // свойства берётся из devpkey.h. Устройство, а не PDO: для фильтра это
     // тот же devnode, но без ручного WdfDeviceWdmGetPhysicalDevice.
-    WDF_DEVICE_PROPERTY_DATA_INIT(&property, &DEVPKEY_Device_InstanceId);
+    WDF_DEVICE_PROPERTY_DATA_INIT(&property, &DiskFltDeviceInstanceIdKey);
     status = WdfDeviceAllocAndQueryPropertyEx(Device,
                                               &property,
                                               NonPagedPoolNx,
