@@ -10,7 +10,7 @@
     <ProjectGuid>{1D9F3C6A-2B84-4E57-9A31-6C05D8E7B2F4}</ProjectGuid>
     <RootNamespace>SpoofCLI</RootNamespace>
     <ProjectName>SpoofCLI</ProjectName>
-    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
     <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
     <Platform Condition="'$(Platform)' == ''">x64</Platform>
   </PropertyGroup>

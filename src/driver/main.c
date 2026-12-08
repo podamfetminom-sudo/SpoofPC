@@ -16,6 +16,11 @@
 
 #define DISKFLT_TAG "[SpoofPC:DiskFlt] "
 
+// __DATE__/__TIME__ ломают детерминированную сборку (и /W4 ругается на
+// устаревший формат): версия сборки задаётся здесь.
+#define SPOOF_BUILD_DATE "2026-12-07"
+#define SPOOF_BUILD_TIME "00:00"
+
 // Реализация в diskflt.c.
 NTSTATUS DiskFltEvtDeviceAdd(
     _In_ WDFDRIVER Driver,
@@ -197,6 +202,8 @@ static NTSTATUS DiskFltCreateControlDevice(
 // Точка входа
 // ---------------------------------------------------------------------------
 
+DRIVER_INITIALIZE DriverEntry;
+
 #ifdef ALLOC_PRAGMA
 #pragma alloc_text(INIT, DriverEntry)
 #endif
@@ -210,7 +217,7 @@ NTSTATUS DriverEntry(
     NTSTATUS status;
 
     DbgPrint(DISKFLT_TAG "DriverEntry: KMDF-фильтр DiskDrive, сборка %s %s\n",
-             __DATE__, __TIME__);
+             SPOOF_BUILD_DATE, SPOOF_BUILD_TIME);
 
     // Спинлок и путь к реестру обязаны быть готовы до первого диска: их
     // читают dispatch-рутины, а профиль ещё и поднимается из Parameters.

@@ -87,6 +87,41 @@ static void TestChecksum(void)
           "нулевое слово 255 не выдумывает контрольную сумму");
 }
 
+// Смешанный серийник: каждый символ из 0-9A-Z и хотя бы одна цифра. Второе -
+// не статистика, а фиксированный вектор: при этих ключе и соли результат
+// детерминирован, и чисто буквенная строка означала бы, что цифры из алфавита
+// выпали (ровно дефект правила "есть буквы - только A-Z").
+static void CheckMixedAlphabet(ULONG Key, ULONG Seed, const char *Observed,
+                               const char *Name)
+{
+    UCHAR serial[DISKFLT_IDENTITY_SERIAL_MAX];
+    ULONG length = 0;
+    ULONG i;
+    BOOLEAN alnum = TRUE;
+    BOOLEAN hasDigit = FALSE;
+    char what[160];
+
+    if (!DiskFltIdentityBuildSerial(Key, Seed, (const UCHAR *)Observed,
+                                    (ULONG)strlen(Observed), serial, &length)) {
+        (void)snprintf(what, sizeof(what), "%s: серийник не построен", Name);
+        Check(FALSE, what);
+        return;
+    }
+    for (i = 0; i < length; i++) {
+        if (!((serial[i] >= '0' && serial[i] <= '9') ||
+              (serial[i] >= 'A' && serial[i] <= 'Z'))) {
+            alnum = FALSE;
+        }
+        if (serial[i] >= '0' && serial[i] <= '9') {
+            hasDigit = TRUE;
+        }
+    }
+    (void)snprintf(what, sizeof(what), "%s: символы из 0-9A-Z", Name);
+    Check(alnum && length == strlen(Observed), what);
+    (void)snprintf(what, sizeof(what), "%s: в алфавите есть цифры", Name);
+    Check(hasDigit, what);
+}
+
 static void TestSerial(void)
 {
     UCHAR serialA[DISKFLT_IDENTITY_SERIAL_MAX];
@@ -95,6 +130,7 @@ static void TestSerial(void)
     ULONG lengthB = 0;
     const char *wd = "WD-WCC4E1234567";
     const char *digits = "123456789012345";
+    const char *letters = "WDAABBCCXDDEE";
     UCHAR padded[DISKFLT_ATA_SERIAL_MAX];
     ULONG i;
     BOOLEAN allDigits = TRUE;
@@ -123,7 +159,8 @@ static void TestSerial(void)
           lengthB == lengthA && memcmp(serialA, serialB, lengthA) != 0,
           "одна строка и разные ключи дают разные серийники");
 
-    // Алфавит: цифровой остаётся цифровым, буквенный - буквенным.
+    // Алфавит собирается из классов, присутствующих в настоящей строке:
+    // цифровой остаётся цифровым, буквенный - буквенным, смешанный - смешанным.
     Check(DiskFltIdentityBuildSerial(0x1111, 0, (const UCHAR *)digits,
                                      (ULONG)strlen(digits), serialA, &lengthA),
           "цифровой серийник строится");
@@ -134,8 +171,9 @@ static void TestSerial(void)
     }
     Check(allDigits, "цифровой серийник остался цифровым");
 
-    Check(DiskFltIdentityBuildSerial(0x1111, 0, (const UCHAR *)wd,
-                                     (ULONG)strlen(wd), serialA, &lengthA),
+    // Только буквы, без цифр: алфавит A-Z целиком, включая I, L, O, U.
+    Check(DiskFltIdentityBuildSerial(0x1111, 0, (const UCHAR *)letters,
+                                     (ULONG)strlen(letters), serialA, &lengthA),
           "буквенный серийник строится");
     for (i = 0; i < lengthA; i++) {
         if (serialA[i] < 'A' || serialA[i] > 'Z') {
@@ -143,6 +181,10 @@ static void TestSerial(void)
         }
     }
     Check(allLetters, "буквенный серийник остался в верхнем A-Z");
+
+    // Смешанные серийники - самые частые в накопителях.
+    CheckMixedAlphabet(0x1111, 0, "WCC4N1234567", "WD WCC4N1234567");
+    CheckMixedAlphabet(0x1111, 0, "ZR1ABCDE", "Seagate ZR1ABCDE");
 
     // Длина берётся из тримленной строки: ATA добивает поле пробелами.
     memset(padded, 0x20, sizeof(padded));

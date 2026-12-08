@@ -65,15 +65,15 @@ static VOID DiskFltForwardRequest(
 
 static VOID DiskFltStorageQueryComplete(
     _In_ WDFREQUEST Request,
-    _In_ WDFCONTEXT Context,
+    _In_ WDFIOTARGET Target,
     _In_ PWDF_REQUEST_COMPLETION_PARAMS Params,
-    _In_ NTSTATUS Status);
+    _In_ WDFCONTEXT Context);
 
 static VOID DiskFltAtaPassThroughComplete(
     _In_ WDFREQUEST Request,
-    _In_ WDFCONTEXT Context,
+    _In_ WDFIOTARGET Target,
     _In_ PWDF_REQUEST_COMPLETION_PARAMS Params,
-    _In_ NTSTATUS Status);
+    _In_ WDFCONTEXT Context);
 
 VOID DiskFltGlobalStats(
     _Out_ ULONG *StorageQuery,
@@ -441,11 +441,13 @@ static VOID DiskFltStorageDescriptorResponse(
 
 static VOID DiskFltStorageQueryComplete(
     _In_ WDFREQUEST Request,
-    _In_ WDFCONTEXT Context,
+    _In_ WDFIOTARGET Target,
     _In_ PWDF_REQUEST_COMPLETION_PARAMS Params,
-    _In_ NTSTATUS Status)
+    _In_ WDFCONTEXT Context)
 {
-    if (NT_SUCCESS(Params->IoStatus.Status) && NT_SUCCESS(Status)) {
+    UNREFERENCED_PARAMETER(Target);
+
+    if (NT_SUCCESS(Params->IoStatus.Status)) {
         PVOID inputBuffer = NULL;
         size_t inputUsed = 0;
 
@@ -659,11 +661,13 @@ static VOID DiskFltAtaPassThroughResponse(
 
 static VOID DiskFltAtaPassThroughComplete(
     _In_ WDFREQUEST Request,
-    _In_ WDFCONTEXT Context,
+    _In_ WDFIOTARGET Target,
     _In_ PWDF_REQUEST_COMPLETION_PARAMS Params,
-    _In_ NTSTATUS Status)
+    _In_ WDFCONTEXT Context)
 {
-    if (NT_SUCCESS(Params->IoStatus.Status) && NT_SUCCESS(Status)) {
+    UNREFERENCED_PARAMETER(Target);
+
+    if (NT_SUCCESS(Params->IoStatus.Status)) {
         DiskFltAtaPassThroughResponse(Request, (PDISKFLT_SPOOF_PLAN)Context);
     }
 
@@ -809,72 +813,92 @@ static VOID DiskFltEvtDeviceCleanup(
              context->OtherDeviceControlCount);
 }
 
-// Номер устройства берётся у нижнего стека, а не у наблюдаемой строки: это
-// постоянный идентификатор диска, по которому и выводится серийник.
-// EvtDevicePrepareHardware - первое место, где нижние драйверы уже запущены
-// и синхронный IOCTL вниз безопасен. Таймаут страхует загрузку, если стек
-// почему-то не ответит.
-static NTSTATUS DiskFltQueryDeviceNumber(
-    _In_ WDFDEVICE Device,
-    _Out_ PSTORAGE_DEVICE_NUMBER Number)
+// Ключ устройства - хэш PnP instance id. Номер из \Device\HarddiskN для него
+// не годится: PnP нумерует диски в порядке перечисления, и одна флешка в
+// порту сдвигает номера у остальных дисков - у системного диска меняется
+// синтетический серийник между загрузками. У SCSI-диска instance id
+// содержит путь порта: перенос накопителя в другой порт ключ меняет, а
+// соседняя флешка - нет.
+//
+// Значение DEVPKEY_Device_InstanceId (devpkey.h: GUID и PID 256) выписано
+// здесь целиком, чтобы не зависеть от DEFINE_DEVPROPKEY и порядка заголовков.
+static const DEVPROPKEY DiskFltDeviceInstanceIdKey = {
+    { 0x78c34fc8, 0x104a, 0x4aca,
+      { 0x9e, 0xa4, 0x52, 0x4d, 0x52, 0x99, 0x6e, 0x57 } },
+    256
+};
+
+// instance id короче 200 символов; буфер с запасом на завершающий ноль.
+#define DISKFLT_INSTANCE_ID_CHARS 200
+
+// LOCALE_NEUTRAL (0x00): свойство языконезависимое. Константа живёт в
+// winnls.h, которого в kernel-сборке нет, а значение стабильно.
+#define DISKFLT_LOCALE_NEUTRAL 0
+
+static ULONG DiskFltHashInstanceId(
+    _In_ const UNICODE_STRING *InstanceId)
 {
-    WDF_MEMORY_DESCRIPTOR output;
-    WDF_REQUEST_SEND_OPTIONS options;
-    WDFIOTARGET target;
+    const UCHAR *bytes = (const UCHAR *)InstanceId->Buffer;
+    ULONG key = 2166136261u;   // FNV-1a: ключ сразу уходит в хэш серийника
+    ULONG length = InstanceId->Length;
+    ULONG i;
 
-    target = WdfDeviceGetIoTarget(Device);
-    if (target == WDF_NO_HANDLE) {
-        return STATUS_INVALID_DEVICE_STATE;
+    for (i = 0; i < length; i++) {
+        key ^= bytes[i];
+        key *= 16777619u;
     }
-
-    WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&output, Number, sizeof(*Number));
-    WDF_REQUEST_SEND_OPTIONS_INIT(&options, WDF_REQUEST_SEND_OPTION_TIMEOUT);
-    options.Timeout = WDF_REL_TIMEOUT_IN_SEC(5);
-
-    return WdfIoTargetSendIoctlSynchronously(target,
-                                             WDF_NO_HANDLE,
-                                             IOCTL_STORAGE_GET_DEVICE_NUMBER,
-                                             NULL,
-                                             &output,
-                                             &options,
-                                             NULL);
+    if (key == 0) {
+        key = 1;   // 0 зарезервирован за "ключа нет"
+    }
+    return key;
 }
 
+// EvtDevicePrepareHardware - первое место, где устройство уже в стеке и можно
+// спросить свойства PnP (PASSIVE_LEVEL). Запросов вниз здесь нет: instance id
+// отдаёт PnP-менеджер, а не диск, поэтому ни таймаута, ни зависимости от
+// нижнего стека на загрузке не появляется.
 static NTSTATUS DiskFltEvtDevicePrepareHardware(
     _In_ WDFDEVICE Device,
     _In_ WDFCMRESLIST ResourcesRaw,
     _In_ WDFCMRESLIST ResourcesTranslated)
 {
     PDISKFLT_DEVICE_CONTEXT context = DiskFltGetDeviceContext(Device);
-    STORAGE_DEVICE_NUMBER number;
-    ULONG key;
+    WCHAR instanceId[DISKFLT_INSTANCE_ID_CHARS];
+    UNICODE_STRING instance;
+    DEVPROPTYPE type = 0;
+    ULONG required = 0;
     NTSTATUS status;
 
     UNREFERENCED_PARAMETER(ResourcesRaw);
     UNREFERENCED_PARAMETER(ResourcesTranslated);
 
-    RtlZeroMemory(&number, sizeof(number));
-    status = DiskFltQueryDeviceNumber(Device, &number);
-    if (!NT_SUCCESS(status)) {
+    RtlZeroMemory(instanceId, sizeof(instanceId));
+    status = IoGetDevicePropertyData(WdfDeviceWdmGetPhysicalDevice(Device),
+                                     &DiskFltDeviceInstanceIdKey,
+                                     DISKFLT_LOCALE_NEUTRAL,
+                                     0,
+                                     (ULONG)(sizeof(instanceId) - sizeof(WCHAR)),
+                                     instanceId,
+                                     &required,
+                                     &type);
+    if (!NT_SUCCESS(status) || type != DEVPROP_TYPE_STRING ||
+        required <= sizeof(WCHAR) || required > (ULONG)sizeof(instanceId)) {
         // Ключа нет: синтетический серийник будет выведен из наблюдаемой
         // строки, и согласованность путей уже не гарантируется.
         context->DeviceKey = 0;
-        DbgPrint(DISKFLT_TAG "device key: номер устройства недоступен "
+        DbgPrint(DISKFLT_TAG "device key: instance id недоступен "
                  "(0x%08lX), ключом станет наблюдаемая строка\n", status);
         return STATUS_SUCCESS;
     }
 
-    // Номер и тип вместе разводят диск и, например, CD-ROM с тем же номером.
-    key = (number.DeviceNumber * 2654435761u) ^ number.DeviceType;
-    if (key == 0) {
-        key = 1;   // 0 зарезервирован за "ключа нет"
-    }
-    context->DeviceKey = key;
+    // required включает завершающий ноль: в хэш идёт только текст.
+    instance.Buffer = instanceId;
+    instance.Length = (USHORT)(required - sizeof(WCHAR));
+    instance.MaximumLength = (USHORT)sizeof(instanceId);
+    context->DeviceKey = DiskFltHashInstanceId(&instance);
 
-    DbgPrint(DISKFLT_TAG "device key: number=%lu type=%lu partition=%lu "
-             "key=0x%08lX\n",
-             number.DeviceNumber, number.DeviceType,
-             number.PartitionNumber, key);
+    DbgPrint(DISKFLT_TAG "device key: %wZ -> 0x%08lX\n",
+             &instance, context->DeviceKey);
     return STATUS_SUCCESS;
 }
 

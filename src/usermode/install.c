@@ -323,6 +323,8 @@ static BOOL SpoofWriteRollback(const wchar_t *ExeDir,
             "echo [+] Removing service\r\n"
             "sc stop SpoofCore >nul 2>&1\r\n"
             "sc delete SpoofCore >nul 2>&1\r\n"
+            "echo [+] Removing profile key (seed, active flag)\r\n"
+            "reg delete \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\SpoofCore\\Parameters\" /f >nul 2>&1\r\n"
             "echo [+] Removing certificate %s\r\n"
             "certutil -delstore ROOT %s\r\n"
             "certutil -delstore TrustedPublisher %s\r\n"
@@ -348,6 +350,8 @@ static BOOL SpoofWriteRollback(const wchar_t *ExeDir,
             "echo [+] Removing service\r\n"
             "sc stop SpoofCore >nul 2>&1\r\n"
             "sc delete SpoofCore >nul 2>&1\r\n"
+            "echo [+] Removing profile key (seed, active flag)\r\n"
+            "reg delete \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\SpoofCore\\Parameters\" /f >nul 2>&1\r\n"
             "echo [+] Removing certificate %s\r\n"
             "certutil -delstore ROOT %s\r\n"
             "certutil -delstore TrustedPublisher %s\r\n"
@@ -457,11 +461,10 @@ BOOL SpoofCommandInstall(const wchar_t *ExeDir)
         return FALSE;
     }
     LOG_INFO(L"%s: подпись в порядке", SPOOFPC_SYS_NAME);
-    if (!SpoofVerifyFile(catPath, reason, _countof(reason))) {
-        LOG_ERROR(L"%s: %s", SPOOFPC_CAT_NAME, reason);
-        return FALSE;
-    }
-    LOG_INFO(L"%s: подпись в порядке", SPOOFPC_CAT_NAME);
+    // .cat - каталог (PKCS#7), WinVerifyTrust с WTD_CHOICE_FILE его не
+    // проверяет (TRUST_E_NOSIGNATURE); подпись каталога проверяет pnputil
+    // на шаге 6/8. Здесь доверяем pnputil и не блокируем установку.
+    LOG_INFO(L"%s: каталог, проверка подписи - на шаге pnputil", SPOOFPC_CAT_NAME);
 
     LOG_STEP(L"6/8 установка пакета через pnputil");
     (void)StringCchPrintfW(command, _countof(command),

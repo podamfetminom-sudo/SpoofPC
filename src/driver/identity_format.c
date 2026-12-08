@@ -18,11 +18,15 @@
 #define DISKFLT_FNV_BASIS 14695981039346656037ULL
 #define DISKFLT_FNV_PRIME 1099511628211ULL
 
-// Цифровой серийник (Samsung, Toshiba, часть Seagate) остаётся цифровым, а
-// буквенный - буквенным: буквы I, L, O, U в настоящих серийниках встречаются,
-// поэтому из алфавита ничего не выбрасываем.
+// Алфавит собирается из фактически присутствующих в настоящем серийнике
+// классов символов. Смешанный серийник (WD: WCC4N1234567, Seagate: ZR1ABCDE)
+// получает оба класса: иначе на модели, где серийники всегда смешанные,
+// получилась бы чисто буквенная строка. Буквы I, L, O, U в настоящих
+// серийниках встречаются, поэтому из алфавита ничего не выбрасываем.
 static const UCHAR DiskFltIdentityDigits[] = "0123456789";
 static const UCHAR DiskFltIdentityLetters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+static const UCHAR DiskFltIdentityAlnum[] =
+    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 // Финальное перемешивание splitmix64: дешёвое, детерминированное и хорошо
 // разводит соседние значения.
@@ -78,6 +82,7 @@ BOOLEAN DiskFltIdentityBuildSerial(
     const UCHAR *alphabet;
     ULONG alphabetSize;
     BOOLEAN hasLetter = FALSE;
+    BOOLEAN hasDigit = FALSE;
 
     if (Serial == NULL || SerialLength == NULL) {
         return FALSE;
@@ -109,7 +114,8 @@ BOOLEAN DiskFltIdentityBuildSerial(
     }
 
     // Только печатный ASCII: такой серийник читается любой утилитой и не
-    // превращается в мусор после подмены.
+    // превращается в мусор после подмены. Здесь же собираются классы
+    // символов, из которых потом выбирается алфавит.
     for (i = 0; i < length; i++) {
         UCHAR value = Observed[start + i];
 
@@ -118,6 +124,8 @@ BOOLEAN DiskFltIdentityBuildSerial(
         }
         if ((value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z')) {
             hasLetter = TRUE;
+        } else if (value >= '0' && value <= '9') {
+            hasDigit = TRUE;
         }
     }
 
@@ -135,10 +143,19 @@ BOOLEAN DiskFltIdentityBuildSerial(
         }
     }
 
-    alphabet = hasLetter ? DiskFltIdentityLetters : DiskFltIdentityDigits;
-    alphabetSize = hasLetter
-        ? (ULONG)(sizeof(DiskFltIdentityLetters) - 1)
-        : (ULONG)(sizeof(DiskFltIdentityDigits) - 1);
+    // Три ветки по присутствующим классам: цифры, буквы, оба. Если в строке
+    // нет ни того, ни другого (например, только пунктуация), остаются цифры:
+    // набор обязан быть непустым.
+    if (hasLetter && hasDigit) {
+        alphabet = DiskFltIdentityAlnum;
+        alphabetSize = (ULONG)(sizeof(DiskFltIdentityAlnum) - 1);
+    } else if (hasLetter) {
+        alphabet = DiskFltIdentityLetters;
+        alphabetSize = (ULONG)(sizeof(DiskFltIdentityLetters) - 1);
+    } else {
+        alphabet = DiskFltIdentityDigits;
+        alphabetSize = (ULONG)(sizeof(DiskFltIdentityDigits) - 1);
+    }
 
     for (i = 0; i < length; i++) {
         state = DiskFltIdentityMix(state + 0x9E3779B97F4A7C15ULL);

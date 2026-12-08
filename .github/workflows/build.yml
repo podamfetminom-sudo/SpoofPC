@@ -1,0 +1,211 @@
+name: build
+
+# Собираем драйвер (SpoofCore) и установщик (SpoofPC.exe), подписываем sys, cat
+# и exe, пакуем zip из семи файлов. На теге v* zip уезжает в GitHub Release.
+#
+# Подпись: если в секретах есть SIGN_PFX_B64 (base64 от .pfx) и
+# SIGN_PFX_PASSWORD, используется этот сертификат. Иначе генерируется
+# самоподписанный на раннере, и его .cer кладётся в архив - установщик сам
+# занесёт его в LocalMachine\ROOT и TRUSTED_PUBLISHER на целевой машине.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+    env:
+      CONFIGURATION: Release
+      PLATFORM: x64
+      SIGN_PFX_B64: ${{ secrets.SIGN_PFX_B64 }}
+      SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Setup NuGet
+        uses: NuGet/setup-nuget@v2
+
+      - name: Restore WDK and SDK packages
+        run: nuget restore build/packages.config -PackagesDirectory build/packages
+
+      - name: Detect Windows SDK
+        shell: pwsh
+        run: |
+          $sdkRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\"
+          $kits = "$sdkRoot\Include"
+          $v = Get-ChildItem $kits -Directory -ErrorAction SilentlyContinue |
+               Where-Object { $_.Name -match '^10\.0\.\d+\.0$' } |
+               Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty Name
+          if (-not $v) { throw "No Windows SDK installed under $kits" }
+          "SDK_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SDK_ROOT=$sdkRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "detected: $v under $sdkRoot"
+
+      - name: Build driver and CLI
+        shell: pwsh
+        run: |
+          msbuild build/SpoofPC.sln /p:Configuration=${{ env.CONFIGURATION }} /p:Platform=${{ env.PLATFORM }} /p:WindowsTargetPlatformVersion=$env:SDK_VERSION /p:WindowsSdkDir=$env:SDK_ROOT /p:ApiValidator_Enable=false /m /v:minimal
+
+      # Тесты собираются тем же msbuild и тем же /W4, что и драйвер, поэтому
+      # здесь проверяется настоящий identity_format.c с типами WDK.
+      - name: Run unit tests
+        shell: pwsh
+        run: |
+          $exe = "build/bin/${{ env.PLATFORM }}/${{ env.CONFIGURATION }}/SpoofCoreTests.exe"
+          if (-not (Test-Path $exe)) { throw "SpoofCoreTests.exe not built: $exe" }
+          & $exe
+          if ($LASTEXITCODE -ne 0) { throw "SpoofCoreTests failed with $LASTEXITCODE" }
+
+
+      - name: Assemble package directory
+        shell: pwsh
+        run: |
+          $stage = "stage"
+          Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Path $stage | Out-Null
+
+          $out = "build/bin/${{ env.PLATFORM }}/${{ env.CONFIGURATION }}"
+          Copy-Item "$out/SpoofCore.sys" $stage -ErrorAction Stop
+          Copy-Item "$out/SpoofPC.exe" $stage -ErrorAction Stop
+          Copy-Item "src/driver/SpoofCore.inf" $stage -ErrorAction Stop
+          Copy-Item "src/usermode/README.txt" $stage -ErrorAction Stop
+          Copy-Item "src/usermode/rollback.cmd" $stage -ErrorAction Stop
+
+          Get-ChildItem $stage | Select-Object Name, Length | Format-Table
+
+      - name: Generate catalog
+        shell: pwsh
+        run: |
+          $candidates = @()
+          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $candidates += Get-ChildItem $kits -Filter Inf2Cat.exe -Recurse -ErrorAction SilentlyContinue
+          $candidates += Get-ChildItem "build/packages" -Filter Inf2Cat.exe -Recurse -ErrorAction SilentlyContinue
+          $inf2cat = $candidates | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $inf2cat) { throw "Inf2Cat.exe not found" }
+          Write-Host "using $($inf2cat.FullName)"
+          & $inf2cat.FullName /driver:stage /os:10_X64
+          if ($LASTEXITCODE -ne 0) { throw "inf2cat failed with $LASTEXITCODE" }
+
+      - name: Sign sys, cat and exe
+        shell: pwsh
+        run: |
+          $stage = "stage"
+          $pfx = Join-Path $env:RUNNER_TEMP "spoofpc.pfx"
+          $password = $env:SIGN_PFX_PASSWORD
+          if (-not $password) { $password = "SpoofPC-$(New-Guid)" }
+          $secure = ConvertTo-SecureString -String $password -Force -AsPlainText
+
+          if ($env:SIGN_PFX_B64) {
+            Write-Host "signing with SIGN_PFX_B64"
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_B64))
+            $imported = Import-PfxCertificate -FilePath $pfx `
+              -CertStoreLocation Cert:\LocalMachine\My -Password $secure
+            $cert = Get-Item "Cert:\LocalMachine\My\$($imported.Thumbprint)"
+          } else {
+            Write-Host "signing with a self-signed certificate"
+            $cert = New-SelfSignedCertificate -Type CodeSigningCert `
+              -Subject "CN=SpoofPC" -KeyExportPolicy Exportable -KeyLength 2048 `
+              -KeyUsage DigitalSignature -CertStoreLocation Cert:\LocalMachine\My `
+              -NotAfter (Get-Date).AddYears(3) `
+              -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3")
+            Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $secure | Out-Null
+          }
+
+          Export-Certificate -Cert $cert -FilePath "$stage\SpoofCore.cer" -Type CERT | Out-Null
+          Import-Certificate -FilePath "$stage\SpoofCore.cer" `
+            -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Import-Certificate -FilePath "$stage\SpoofCore.cer" `
+            -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+
+          $signtool = $null
+          $probed = @()
+
+          # 1: PATH
+          $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
+          if ($cmd) { $signtool = $cmd.Source }
+
+          # 2: Windows SDK
+          if (-not $signtool) {
+            $probed += "$env:ProgramFiles(x86)\Windows Kits\10\bin"
+            $signtool = Get-ChildItem "$env:ProgramFiles(x86)\Windows Kits\10\bin" `
+                          -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+                        Where-Object { $_.FullName -like '*\x64\signtool.exe' } |
+                        Sort-Object FullName -Descending |
+                        Select-Object -First 1 -ExpandProperty FullName
+          }
+
+          # 3: WDK из NuGet-пакетов
+          if (-not $signtool) {
+            $probed += "$PWD\build\packages"
+            $signtool = Get-ChildItem build\packages -Recurse -Filter signtool.exe `
+                          -ErrorAction SilentlyContinue |
+                        Where-Object { $_.FullName -like '*\x64\signtool.exe' } |
+                        Sort-Object FullName -Descending |
+                        Select-Object -First 1 -ExpandProperty FullName
+          }
+
+          if (-not $signtool) {
+            throw "signtool not found. Probed: $($probed -join '; ')"
+          }
+          Write-Host "signtool: $signtool"
+
+          Get-ChildItem build\packages -Recurse -Filter signtool.exe |
+            Select-Object -First 10 -ExpandProperty FullName
+
+          $files = @("$stage\SpoofCore.sys", "$stage\SpoofCore.cat", "$stage\SpoofPC.exe")
+          & $signtool sign /fd SHA256 /f $pfx /p $password `
+            /tr "http://timestamp.digicert.com" /td SHA256 $files
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed with $LASTEXITCODE" }
+
+          foreach ($file in $files) {
+            $status = (Get-AuthenticodeSignature $file).Status
+            Write-Host "$file -> $status"
+            if ($status -ne "Valid" -and $status -ne "NotSupported") {
+              throw "signature not valid: $file ($status)"
+            }
+          }
+      - name: Smoke test CLI
+        shell: pwsh
+        run: |
+          & "stage\SpoofPC.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw "SpoofPC.exe --help returned $LASTEXITCODE" }
+          & "stage\SpoofPC.exe" status
+          if ($LASTEXITCODE -ne 0) { throw "SpoofPC.exe status returned $LASTEXITCODE" }
+
+      - name: Zip release
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "stage\*" -DestinationPath "SpoofPC-x64.zip" -Force
+          $zip = Get-Item "SpoofPC-x64.zip"
+          Write-Host "$($zip.Name): $($zip.Length) bytes"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $entries = [IO.Compression.ZipFile]::OpenRead($zip.FullName).Entries.FullName
+          $entries | Sort-Object | ForEach-Object { Write-Host "  $_" }
+          if ($entries.Count -ne 7) { throw "expected 7 files in the archive, got $($entries.Count)" }
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpoofPC-x64
+          path: SpoofPC-x64.zip
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: SpoofPC-x64.zip
+          generate_release_notes: true
+          fail_on_unmatched_files: true
