@@ -31,6 +31,16 @@ typedef struct _SPOOF_EVENT_QUERY {
     ULONG Reserved;
 } SPOOF_EVENT_QUERY, *PSPOOF_EVENT_QUERY;
 
+typedef struct _SPOOF_EVENT_RESPONSE {
+    ULONG Version;
+    ULONG Count;
+    LONGLONG FirstSequence;
+    LONGLONG LastSequence;
+    ULONG HistoryLost;
+    ULONG ReaderLost;
+    SPOOF_EVENT Events[1];
+} SPOOF_EVENT_RESPONSE, *PSPOOF_EVENT_RESPONSE;
+
 typedef enum _SPOOF_SOURCE {
     SpoofSourceProperty = 1,
     SpoofSourceAta,
