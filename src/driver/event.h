@@ -9,5 +9,7 @@ NTSTATUS SpoofEventQuery(
     _In_ ULONG Capacity,
     _In_ LONGLONG SinceSequence,
     _Out_ ULONG *Count,
-    _Out_ LONGLONG *NextSequence);
+    _Out_ LONGLONG *NextSequence,
+    _Out_ LONGLONG *FirstSequence,
+    _Out_ ULONG *HistoryLost);
 VOID SpoofEventStats(_Out_ PSPOOF_STATS Stats);
