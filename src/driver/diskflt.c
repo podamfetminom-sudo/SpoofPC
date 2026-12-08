@@ -56,6 +56,199 @@ static VOID DiskFltForwardRequest(
     _In_opt_ PFN_WDF_REQUEST_COMPLETION_ROUTINE CompletionRoutine,
     _In_opt_ WDFCONTEXT CompletionContext);
 
+static VOID DiskFltStorageQueryComplete(
+    _In_ WDFREQUEST Request,
+    _In_ WDFIOTARGET Target,
+    _In_ PWDF_REQUEST_COMPLETION_PARAMS Params,
+    _In_ WDFCONTEXT Context);
+
+static VOID DiskFltAtaPassThroughComplete(
+    _In_ WDFREQUEST Request,
+    _In_ WDFIOTARGET Target,
+    _In_ PWDF_REQUEST_COMPLETION_PARAMS Params,
+    _In_ WDFCONTEXT Context);
+
+VOID DiskFltGlobalStats(
+    _Out_ ULONG *StorageQuery,
+    _Out_ ULONG *AtaPassThrough,
+    _Out_ ULONG *Other)
+{
+    if (StorageQuery != NULL) {
+        *StorageQuery = (ULONG)InterlockedCompareExchange(&DiskFltStorageQueryTotal, 0, 0);
+    }
+    if (AtaPassThrough != NULL) {
+        *AtaPassThrough = (ULONG)InterlockedCompareExchange(&DiskFltAtaPassThroughTotal, 0, 0);
+    }
+    if (Other != NULL) {
+        *Other = (ULONG)InterlockedCompareExchange(&DiskFltOtherDeviceControlTotal, 0, 0);
+    }
+}
+
+// В ATA каждый байт слова лежит старшим вперёд, поэтому пары байт меняются
+// местами: иначе серийник распечатается "перекрученным" по два символа.
+static VOID DiskFltAtaCopyString(
+    _In_reads_(WordCount * 2) const UCHAR *Data,
+    _In_ ULONG WordCount,
+    _Out_writes_z_(OutCapacity + 1) PCHAR Out,
+    _In_ ULONG OutCapacity)
+{
+    ULONG index = 0;
+    ULONG i;
+
+    if (Out == NULL || OutCapacity == 0) {
+        return;
+    }
+    Out[0] = '\0';
+    if (Data == NULL) {
+        return;
+    }
+
+    for (i = 0; i < WordCount; i++) {
+        if ((index + 2) > OutCapacity) {
+            break;
+        }
+        Out[index++] = (CHAR)Data[i * 2 + 1];
+        Out[index++] = (CHAR)Data[i * 2];
+    }
+    Out[index] = '\0';
+
+    while (index > 0 && (Out[index - 1] == ' ' || Out[index - 1] == '\0')) {
+        Out[--index] = '\0';
+    }
+    for (i = 0; i < index; i++) {
+        if ((UCHAR)Out[i] < 0x20 || (UCHAR)Out[i] > 0x7E) {
+            Out[i] = '.';
+        }
+    }
+}
+
+// METHOD_BUFFERED: вход и выход живут в одном системном буфере, длина которого
+// равна максимуму из InputBufferLength и OutputBufferLength.
+static size_t DiskFltRequestBufferSpan(
+    _In_ WDFREQUEST Request)
+{
+    PVOID buffer = NULL;
+    size_t inputUsed = 0;
+    size_t outputUsed = 0;
+
+    if (!NT_SUCCESS(WdfRequestRetrieveInputBuffer(Request, 0, &buffer, &inputUsed))) {
+        inputUsed = 0;
+    }
+    if (!NT_SUCCESS(WdfRequestRetrieveOutputBuffer(Request, 0, &buffer, &outputUsed))) {
+        outputUsed = 0;
+    }
+    return (outputUsed > inputUsed) ? outputUsed : inputUsed;
+}
+
+// ---------------------------------------------------------------------------
+// IOCTL_STORAGE_QUERY_PROPERTY
+// ---------------------------------------------------------------------------
+
+static VOID DiskFltLogStorageQueryRequest(
+    _In_ ULONG IoControlCode,
+    _In_ size_t InputBufferLength,
+    _In_ size_t OutputBufferLength,
+    _In_ WDFREQUEST Request)
+{
+    PVOID inputBuffer = NULL;
+    size_t inputUsed = 0;
+    NTSTATUS status;
+
+    status = WdfRequestRetrieveInputBuffer(Request,
+                                           sizeof(STORAGE_PROPERTY_QUERY),
+                                           &inputBuffer,
+                                           &inputUsed);
+    if (!NT_SUCCESS(status) || inputBuffer == NULL) {
+        DbgPrint(DISKFLT_TAG "query property: ioctl=0x%08lX in=%llu out=%llu "
+                 "(входной буфер мал, 0x%08lX)\n",
+                 IoControlCode,
+                 (unsigned long long)InputBufferLength,
+                 (unsigned long long)OutputBufferLength,
+                 status);
+        return;
+    }
+
+    {
+        const STORAGE_PROPERTY_QUERY *query =
+            (const STORAGE_PROPERTY_QUERY *)inputBuffer;
+
+        DbgPrint(DISKFLT_TAG "query property: ioctl=0x%08lX in=%llu out=%llu "
+                 "propertyId=%lu queryType=%lu\n",
+                 IoControlCode,
+                 (unsigned long long)InputBufferLength,
+                 (unsigned long long)OutputBufferLength,
+                 (ULONG)query->PropertyId,
+                 (ULONG)query->QueryType);
+    }
+}
+
+static VOID DiskFltLogStorageDescriptor(
+    _In_ WDFREQUEST Request,
+    _In_ ULONG_PTR Information)
+{
+    PVOID outputBuffer = NULL;
+    size_t outputLength = 0;
+    const STORAGE_DEVICE_DESCRIPTOR *descriptor;
+    ULONG serialOffset;
+    ULONG validLength;
+    ULONG copyLength;
+    ULONG i;
+    CHAR serial[DISKFLT_SERIAL_PRINT_MAX + 1];
+
+    if (!NT_SUCCESS(WdfRequestRetrieveOutputBuffer(Request,
+                                                   sizeof(STORAGE_DEVICE_DESCRIPTOR),
+                                                   &outputBuffer,
+                                                   &outputLength)) ||
+        outputBuffer == NULL) {
+        DbgPrint(DISKFLT_TAG "query property: ответный буфер меньше дескриптора\n");
+        return;
+    }
+    if (Information < sizeof(STORAGE_DEVICE_DESCRIPTOR)) {
+        DbgPrint(DISKFLT_TAG "query property: драйвер вернул %llu байт\n",
+                 (unsigned long long)Information);
+        return;
+    }
+
+    descriptor = (const STORAGE_DEVICE_DESCRIPTOR *)outputBuffer;
+    serialOffset = descriptor->SerialNumberOffset;
+
+    // Валидная часть ответа: не больше Information, не больше буфера и не
+    // больше поля Size, если оно правдоподобно.
+    validLength = (Information > outputLength) ? (ULONG)outputLength : (ULONG)Information;
+    if (descriptor->Size >= sizeof(STORAGE_DEVICE_DESCRIPTOR) &&
+        descriptor->Size <= validLength) {
+        validLength = descriptor->Size;
+    }
+
+    DbgPrint(DISKFLT_TAG "query property: version=%lu size=%lu returned=%llu "
+             "serialOffset=0x%lX\n",
+             (ULONG)descriptor->Version,
+             (ULONG)descriptor->Size,
+             (unsigned long long)Information,
+             serialOffset);
+
+    if (serialOffset < sizeof(STORAGE_DEVICE_DESCRIPTOR) || serialOffset >= validLength) {
+        return;
+    }
+
+    copyLength = validLength - serialOffset;
+    if (copyLength > (ULONG)DISKFLT_SERIAL_PRINT_MAX) {
+        copyLength = (ULONG)DISKFLT_SERIAL_PRINT_MAX;
+    }
+
+    RtlZeroMemory(serial, sizeof(serial));
+    RtlCopyMemory(serial, (const UCHAR *)outputBuffer + serialOffset, copyLength);
+    for (i = 0; i < copyLength; i++) {
+        if ((UCHAR)serial[i] < 0x20 || (UCHAR)serial[i] > 0x7E) {
+            serial[i] = '\0';
+            break;
+        }
+    }
+
+    DbgPrint(DISKFLT_TAG "query property: serial=\"%s\" (offset 0x%lX)\n",
+             serial, serialOffset);
+}
+
 
 static ULONG DiskFltRequestorPid(_In_ WDFREQUEST Request)
 {
@@ -65,7 +258,6 @@ static ULONG DiskFltRequestorPid(_In_ WDFREQUEST Request)
     }
     return HandleToULong(PsGetThreadProcessId(irp->Tail.Overlay.Thread));
 }
-
 static VOID DiskFltStorageQueryComplete(
     _In_ WDFREQUEST Request,
     _In_ WDFIOTARGET Target,
@@ -78,6 +270,7 @@ static VOID DiskFltStorageQueryComplete(
     if (NT_SUCCESS(Params->IoStatus.Status)) {
         PVOID inputBuffer = NULL;
         size_t inputUsed = 0;
+
         if (NT_SUCCESS(WdfRequestRetrieveInputBuffer(Request,
                                                      sizeof(STORAGE_PROPERTY_QUERY),
                                                      &inputBuffer,
@@ -279,26 +472,12 @@ static VOID DiskFltAtaPassThroughComplete(
     _In_ PWDF_REQUEST_COMPLETION_PARAMS Params,
     _In_ WDFCONTEXT Context)
 {
-    WDF_REQUEST_PARAMETERS parameters;
-    ULONG ataIoctl = IOCTL_ATA_PASS_THROUGH;
-
     UNREFERENCED_PARAMETER(Target);
     UNREFERENCED_PARAMETER(Context);
-    WDF_REQUEST_PARAMETERS_INIT(&parameters);
-    WdfRequestGetParameters(Request, &parameters);
-    if (parameters.Type == WdfRequestTypeDeviceControl) {
-        ataIoctl = parameters.Parameters.DeviceIoControl.IoControlCode;
-    }
 
     if (NT_SUCCESS(Params->IoStatus.Status)) {
         DiskFltLogAtaResponse(Request);
     }
-
-    SpoofEventPublishCompleted(SpoofSourceAta, ataIoctl,
-                               DiskFltRequestorPid(Request), 0, 0,
-                               (LONG)Params->IoStatus.Status,
-                               (ULONGLONG)Params->IoStatus.Information,
-                               NULL);
 
     WdfRequestCompleteWithInformation(Request,
                                       Params->IoStatus.Status,
@@ -392,6 +571,7 @@ static VOID DiskFltEvtIoInternalDeviceControl(
 {
     PDISKFLT_DEVICE_CONTEXT context =
         DiskFltGetDeviceContext(WdfIoQueueGetDevice(Queue));
+
     UNREFERENCED_PARAMETER(OutputBufferLength);
     UNREFERENCED_PARAMETER(InputBufferLength);
     UNREFERENCED_PARAMETER(IoControlCode);
@@ -606,6 +786,7 @@ static VOID DiskFltEvtIoInternalDeviceControl(
 {
     PDISKFLT_DEVICE_CONTEXT context =
         DiskFltGetDeviceContext(WdfIoQueueGetDevice(Queue));
+
     UNREFERENCED_PARAMETER(OutputBufferLength);
     UNREFERENCED_PARAMETER(InputBufferLength);
     UNREFERENCED_PARAMETER(IoControlCode);
