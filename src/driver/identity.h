@@ -2,23 +2,14 @@
 // identity.h - контракт виртуализации идентификаторов накопителя.
 //
 // Заголовок нейтрален к режиму: драйвер включает его после ntddk.h и wdf.h,
-// консольный клиент - после windows.h и winioctl.h. Поэтому здесь только
-// числа, IOCTL-коды, GUID интерфейса и раскладка профиля: ни одного типа
-// фреймворка, чтобы структуру можно было без пересборки отдать по
-// METHOD_BUFFERED в обе стороны.
+// консольный клиент - после windows.h и winioctl.h. Здесь IOCTL-коды, GUID
+// интерфейса и раскладка профиля; чистые функции формата вынесены в
+// identity_format.h и собираются ещё и тестами.
 // ---------------------------------------------------------------------------
 
 #pragma once
 
-// Серийник ATA живёт в словах 10..19 блока IDENTIFY, то есть ровно 20 байт.
-// Тот же предел держим и для синтетического значения: строка в
-// STORAGE_DEVICE_DESCRIPTOR длиннее 20 символов всё равно выглядела бы
-// подозрительно для потребителя.
-#define DISKFLT_IDENTITY_SERIAL_MAX   20
-
-// Короче четырёх символов - это уже не серийник: такой ответ не трогаем,
-// иначе можно испортить служебную строку, которая серийником не является.
-#define DISKFLT_IDENTITY_SERIAL_MIN   4
+#include "identity_format.h"
 
 // Флаги профиля.
 #define DISKFLT_PROFILE_FLAG_ACTIVE   0x00000001
@@ -55,8 +46,18 @@ typedef struct _DISKFLT_STATS {
 #define DISKFLT_INTERFACE_GUID \
     { 0x6C1F4A82, 0x3D77, 0x4E1B, { 0x9C, 0x5A, 0x2E, 0x8B, 0x7F, 0x0D, 0x4A, 0x13 } }
 
-// identity.c: профиль и вывод синтетического серийника.
-VOID DiskFltIdentityInitialize(VOID);
+// identity.c: состояние профиля и его хранение в реестре.
+//
+// Initialize и Load вызываются только из DriverEntry на PASSIVE_LEVEL.
+// RegistryPath - ключ сервиса; параметры лежат в подразделе Parameters.
+VOID DiskFltIdentityInitialize(
+    _In_opt_ PUNICODE_STRING RegistryPath);
+
+VOID DiskFltIdentityLoad(VOID);
+
+// Сохраняет профиль в реестр. На IRQL выше PASSIVE_LEVEL ничего не делает:
+// Zw*-вызовы требуют пассивного уровня, а подмена важнее сохранения.
+VOID DiskFltIdentityPersist(VOID);
 
 VOID DiskFltIdentitySnapshot(
     _Out_ PDISKFLT_PROFILE Profile);
@@ -65,10 +66,3 @@ NTSTATUS DiskFltIdentitySetProfile(
     _In_ const DISKFLT_PROFILE *Profile);
 
 VOID DiskFltIdentityClearProfile(VOID);
-
-BOOLEAN DiskFltIdentityBuildSerial(
-    _In_reads_(RealLength) const UCHAR *Real,
-    _In_ ULONG RealLength,
-    _In_ ULONG Seed,
-    _Out_writes_(DISKFLT_IDENTITY_SERIAL_MAX) UCHAR *Serial,
-    _Out_ PULONG SerialLength);

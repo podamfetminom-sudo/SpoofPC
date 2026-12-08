@@ -1,0 +1,258 @@
+// ---------------------------------------------------------------------------
+// identity_format.c - чистая часть виртуализации серийника.
+//
+// Здесь нет ни WDF, ни обращений к реестру, ни работы с IRQL: только чистая
+// арифметика над буфером. Модуль собирается и драйвером, и SpoofCoreTests.
+// ---------------------------------------------------------------------------
+
+// DISKFLT_KERNEL ставит проект драйвера, _KERNEL_MODE WDK определяет сам.
+// В SpoofCoreTests не определено ни то, ни другое - там windows.h.
+#if defined(_KERNEL_MODE) || defined(DISKFLT_KERNEL)
+#include <ntddk.h>
+#else
+#include <windows.h>
+#endif
+
+#include "identity_format.h"
+
+#define DISKFLT_FNV_BASIS 14695981039346656037ULL
+#define DISKFLT_FNV_PRIME 1099511628211ULL
+
+// Цифровой серийник (Samsung, Toshiba, часть Seagate) остаётся цифровым, а
+// буквенный - буквенным: буквы I, L, O, U в настоящих серийниках встречаются,
+// поэтому из алфавита ничего не выбрасываем.
+static const UCHAR DiskFltIdentityDigits[] = "0123456789";
+static const UCHAR DiskFltIdentityLetters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+// Финальное перемешивание splitmix64: дешёвое, детерминированное и хорошо
+// разводит соседние значения.
+static ULONGLONG DiskFltIdentityMix(
+    _In_ ULONGLONG Value)
+{
+    ULONGLONG mixed = Value;
+
+    mixed = (mixed ^ (mixed >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    mixed = (mixed ^ (mixed >> 27)) * 0x94D049BB133111EBULL;
+    return mixed ^ (mixed >> 31);
+}
+
+static VOID DiskFltIdentityHashBytes(
+    _Inout_ ULONGLONG *State,
+    _In_reads_(Length) const UCHAR *Data,
+    _In_ ULONG Length)
+{
+    ULONG i;
+
+    for (i = 0; i < Length; i++) {
+        *State ^= Data[i];
+        *State *= DISKFLT_FNV_PRIME;
+    }
+}
+
+static VOID DiskFltIdentityHashWord(
+    _Inout_ ULONGLONG *State,
+    _In_ ULONG Value)
+{
+    UCHAR bytes[4];
+
+    bytes[0] = (UCHAR)(Value & 0xFF);
+    bytes[1] = (UCHAR)((Value >> 8) & 0xFF);
+    bytes[2] = (UCHAR)((Value >> 16) & 0xFF);
+    bytes[3] = (UCHAR)((Value >> 24) & 0xFF);
+    DiskFltIdentityHashBytes(State, bytes, sizeof(bytes));
+}
+
+BOOLEAN DiskFltIdentityBuildSerial(
+    _In_ ULONG DeviceKey,
+    _In_ ULONG Seed,
+    _In_reads_(ObservedLength) const UCHAR *Observed,
+    _In_ ULONG ObservedLength,
+    _Out_writes_(DISKFLT_IDENTITY_SERIAL_MAX) UCHAR *Serial,
+    _Out_ PULONG SerialLength)
+{
+    ULONG start = 0;
+    ULONG end;
+    ULONG length;
+    ULONG i;
+    ULONGLONG state;
+    const UCHAR *alphabet;
+    ULONG alphabetSize;
+    BOOLEAN hasLetter = FALSE;
+
+    if (Serial == NULL || SerialLength == NULL) {
+        return FALSE;
+    }
+
+    *SerialLength = 0;
+    for (i = 0; i < DISKFLT_IDENTITY_SERIAL_MAX; i++) {
+        Serial[i] = 0;
+    }
+    if (Observed == NULL || ObservedLength == 0) {
+        return FALSE;
+    }
+
+    // Длина и алфавит берутся из тримленной строки: ATA добивает поле
+    // пробелами, и сырые 20 байт дали бы неверную длину.
+    end = ObservedLength;
+    while (start < end && (Observed[start] == ' ' || Observed[start] == 0)) {
+        start++;
+    }
+    while (end > start && (Observed[end - 1] == ' ' || Observed[end - 1] == 0)) {
+        end--;
+    }
+    length = end - start;
+    if (length < DISKFLT_IDENTITY_SERIAL_MIN) {
+        return FALSE;
+    }
+    if (length > DISKFLT_IDENTITY_SERIAL_MAX) {
+        length = DISKFLT_IDENTITY_SERIAL_MAX;
+    }
+
+    // Только печатный ASCII: такой серийник читается любой утилитой и не
+    // превращается в мусор после подмены.
+    for (i = 0; i < length; i++) {
+        UCHAR value = Observed[start + i];
+
+        if (value < 0x21 || value > 0x7E) {
+            return FALSE;
+        }
+        if ((value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z')) {
+            hasLetter = TRUE;
+        }
+    }
+
+    state = DISKFLT_FNV_BASIS;
+    DiskFltIdentityHashWord(&state, DeviceKey);
+    DiskFltIdentityHashWord(&state, Seed);
+    if (DeviceKey == 0) {
+        // Ключа устройства нет: единственное, чем диски отличаются, остаётся
+        // наблюдаемая строка. Это вырожденный случай, он пишется в лог.
+        for (i = 0; i < length; i++) {
+            UCHAR value = Observed[start + i];
+
+            state ^= value;
+            state *= DISKFLT_FNV_PRIME;
+        }
+    }
+
+    alphabet = hasLetter ? DiskFltIdentityLetters : DiskFltIdentityDigits;
+    alphabetSize = hasLetter
+        ? (ULONG)(sizeof(DiskFltIdentityLetters) - 1)
+        : (ULONG)(sizeof(DiskFltIdentityDigits) - 1);
+
+    for (i = 0; i < length; i++) {
+        state = DiskFltIdentityMix(state + 0x9E3779B97F4A7C15ULL);
+        Serial[i] = alphabet[(ULONG)((state >> 32) % alphabetSize)];
+    }
+
+    *SerialLength = length;
+    return TRUE;
+}
+
+BOOLEAN DiskFltIdentityApplySerialField(
+    _Inout_updates_(FieldSpace) UCHAR *Field,
+    _In_ ULONG FieldSpace,
+    _In_ ULONG DeviceKey,
+    _In_ ULONG Seed,
+    _Out_writes_(DISKFLT_IDENTITY_SERIAL_MAX) UCHAR *Serial,
+    _Out_ PULONG SerialLength)
+{
+    ULONG realLength = 0;
+    ULONG serialLength = 0;
+    ULONG i;
+
+    if (SerialLength != NULL) {
+        *SerialLength = 0;
+    }
+    if (Field == NULL || FieldSpace == 0 || Serial == NULL || SerialLength == NULL) {
+        return FALSE;
+    }
+
+    while (realLength < FieldSpace && Field[realLength] != 0) {
+        realLength++;
+    }
+    // Пустая строка или отсутствие нуля: это не серийник, ответ не трогаем.
+    if (realLength == 0 || realLength == FieldSpace) {
+        return FALSE;
+    }
+
+    if (!DiskFltIdentityBuildSerial(DeviceKey, Seed, Field, realLength,
+                                    Serial, &serialLength)) {
+        return FALSE;
+    }
+    if (serialLength + 1 > FieldSpace) {
+        return FALSE;
+    }
+
+    for (i = 0; i < serialLength; i++) {
+        Field[i] = Serial[i];
+    }
+    Field[serialLength] = 0;
+
+    *SerialLength = serialLength;
+    return TRUE;
+}
+
+// В ATA каждый байт слова лежит старшим вперёд, поэтому пары байт меняются
+// местами: иначе серийник читается "перекрученным" по два символа.
+VOID DiskFltIdentityAtaReadSerial(
+    _In_reads_(DISKFLT_ATA_IDENTIFY_SIZE) const UCHAR *Block,
+    _Out_writes_(DISKFLT_ATA_SERIAL_MAX) UCHAR *Serial)
+{
+    ULONG i;
+
+    for (i = 0; i < DISKFLT_ATA_SERIAL_WORDS; i++) {
+        Serial[i * 2] = Block[DISKFLT_ATA_SERIAL_OFFSET + i * 2 + 1];
+        Serial[i * 2 + 1] = Block[DISKFLT_ATA_SERIAL_OFFSET + i * 2];
+    }
+}
+
+// Хвост поля добивается пробелами: так делают настоящие накопители, и строка
+// остаётся корректной при любой длине.
+VOID DiskFltIdentityAtaWriteSerial(
+    _Inout_updates_(DISKFLT_ATA_IDENTIFY_SIZE) UCHAR *Block,
+    _In_reads_(Length) const UCHAR *Serial,
+    _In_ ULONG Length)
+{
+    UCHAR field[DISKFLT_ATA_SERIAL_MAX];
+    ULONG i;
+
+    for (i = 0; i < DISKFLT_ATA_SERIAL_MAX; i++) {
+        field[i] = 0x20;
+    }
+    if (Length > DISKFLT_ATA_SERIAL_MAX) {
+        Length = DISKFLT_ATA_SERIAL_MAX;
+    }
+    for (i = 0; i < Length; i++) {
+        field[i] = Serial[i];
+    }
+
+    for (i = 0; i < DISKFLT_ATA_SERIAL_WORDS; i++) {
+        Block[DISKFLT_ATA_SERIAL_OFFSET + i * 2] = field[i * 2 + 1];
+        Block[DISKFLT_ATA_SERIAL_OFFSET + i * 2 + 1] = field[i * 2];
+    }
+}
+
+// Integrity word блока IDENTIFY (ACS): младший байт слова 255 - это 8-битная
+// сумма байт 0..510 с обратным знаком, то есть сумма байт 0..510 после записи
+// равна нулю по модулю 256. Старший байт - сигнатура (0xA5 у части дисков,
+// 0x00 у многих SATA): он не наш и сохраняется как есть.
+//
+// Если накопитель отдал слово 255 ровно нулевым, контрольная сумма не
+// реализована - не выдумываем её, блок остаётся как был.
+VOID DiskFltIdentityAtaUpdateChecksum(
+    _Inout_updates_(DISKFLT_ATA_IDENTIFY_SIZE) UCHAR *Block)
+{
+    UCHAR sum = 0;
+    ULONG i;
+
+    if (Block[DISKFLT_ATA_CHECKSUM_OFFSET] == 0 &&
+        Block[DISKFLT_ATA_CHECKSUM_OFFSET + 1] == 0) {
+        return;
+    }
+
+    for (i = 0; i < DISKFLT_ATA_CHECKSUM_OFFSET; i++) {
+        sum = (UCHAR)(sum + Block[i]);
+    }
+    Block[DISKFLT_ATA_CHECKSUM_OFFSET] = (UCHAR)(0 - sum);
+}

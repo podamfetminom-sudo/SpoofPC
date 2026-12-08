@@ -93,6 +93,9 @@ static VOID DiskFltEvtControlDeviceControl(
         profile = (const DISKFLT_PROFILE *)buffer;
         status = DiskFltIdentitySetProfile(profile);
         if (NT_SUCCESS(status)) {
+            // Seed и признак активности переживают перезагрузку, иначе
+            // детерминированность держалась бы только на памяти процесса.
+            DiskFltIdentityPersist();
             DbgPrint(DISKFLT_TAG "profile: active, seed=0x%08lX\n", profile->Seed);
         } else {
             DbgPrint(DISKFLT_TAG "profile: отклонён, status=0x%08lX\n", status);
@@ -103,6 +106,7 @@ static VOID DiskFltEvtControlDeviceControl(
 
     case IOCTL_DISKFLT_CLEAR_PROFILE:
         DiskFltIdentityClearProfile();
+        DiskFltIdentityPersist();
         DbgPrint(DISKFLT_TAG "profile: выключен, ответы не меняются\n");
         WdfRequestComplete(Request, STATUS_SUCCESS);
         return;
@@ -208,9 +212,10 @@ NTSTATUS DriverEntry(
     DbgPrint(DISKFLT_TAG "DriverEntry: KMDF-фильтр DiskDrive, сборка %s %s\n",
              __DATE__, __TIME__);
 
-    // Спинлок профиля обязан быть готов до первого диска: его читают
-    // completion-рутины, а они могут выполниться сразу после DeviceAdd.
-    DiskFltIdentityInitialize();
+    // Спинлок и путь к реестру обязаны быть готовы до первого диска: их
+    // читают dispatch-рутины, а профиль ещё и поднимается из Parameters.
+    DiskFltIdentityInitialize(RegistryPath);
+    DiskFltIdentityLoad();
 
     WDF_DRIVER_CONFIG_INIT(&config, DiskFltEvtDeviceAdd);
 

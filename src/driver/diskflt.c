@@ -29,10 +29,8 @@
 #define DISKFLT_ATA_TASKFILE_COMMAND 6     // индекс Command в CurrentTaskFile[]
 #define DISKFLT_ATA_CMD_IDENTIFY     0xEC  // IDENTIFY DEVICE
 #define DISKFLT_ATA_FLAG_DATA_IN     0x02  // ATA_FLAGS_DATA_IN
-#define DISKFLT_ATA_IDENTIFY_SIZE    512   // размер блока IDENTIFY
-#define DISKFLT_ATA_SERIAL_OFFSET    0x14  // слово 10 = байт 0x14
-#define DISKFLT_ATA_SERIAL_WORDS     10    // слова 10..19
-#define DISKFLT_ATA_SERIAL_MAX       20    // символов в серийнике ATA
+// Размер блока IDENTIFY, смещение и длина серийника живут в identity_format.h:
+// там же функции, которые их используют и которые собирают тесты.
 // _DIRECT: серийник читается по 0x14 от начала MDL, значит MDL должен
 // покрывать смещение плюс сами 20 байт серийника.
 #define DISKFLT_ATA_DIRECT_MIN_BYTES \
@@ -46,6 +44,10 @@ static LONG DiskFltOtherDeviceControlTotal;
 
 typedef struct _DISKFLT_DEVICE_CONTEXT {
     WDFDEVICE Device;
+
+    // Постоянный ключ устройства (хэш instance id): по нему выводится
+    // синтетический серийник, а не по наблюдаемой строке ответа.
+    ULONG DeviceKey;
 
     // Счётчики по конкретному устройству: печатаются при отключении фильтра.
     LONG StorageQueryCount;
@@ -153,16 +155,19 @@ static size_t DiskFltRequestBufferSpan(
 
 // План подмены готовится в dispatch-рутине и живёт child-object'ом запроса:
 // completion-рутина получает его через контекст и ничего не выделяет. В плане
-// снимок того, что нужно ответу, - соль профиля: сам профиль между dispatch и
-// completion может измениться, а один ответ должен остаться согласованным.
+// снимок того, что нужно ответу, - ключ устройства и соль профиля: сам профиль
+// между dispatch и completion может измениться, а один ответ должен остаться
+// согласованным.
 typedef struct _DISKFLT_SPOOF_PLAN {
+    ULONG DeviceKey;
     ULONG Seed;
 } DISKFLT_SPOOF_PLAN, *PDISKFLT_SPOOF_PLAN;
 
 // Возвращает NULL, если профиль выключен (запрос идёт ровно как раньше) или
 // если план не удалось выделить: подмена - необязательная часть, запрос важнее.
 static PDISKFLT_SPOOF_PLAN DiskFltPrepareSpoofPlan(
-    _In_ WDFREQUEST Request)
+    _In_ WDFREQUEST Request,
+    _In_ const PDISKFLT_DEVICE_CONTEXT Context)
 {
     WDF_OBJECT_ATTRIBUTES attributes;
     WDFMEMORY memory;
@@ -189,6 +194,7 @@ static PDISKFLT_SPOOF_PLAN DiskFltPrepareSpoofPlan(
         return NULL;
     }
 
+    plan->DeviceKey = Context->DeviceKey;
     plan->Seed = profile.Seed;
     return plan;
 }
@@ -223,6 +229,8 @@ static BOOLEAN DiskFltSpoofStorageDescriptor(
         outputBuffer == NULL) {
         return FALSE;
     }
+    // PropertyExistsQuery отвечает Information == 0, дальше он не пройдёт:
+    // правка отсекается по размеру, а не по статусу запроса.
     if (Information < sizeof(STORAGE_DEVICE_DESCRIPTOR)) {
         return FALSE;
     }
@@ -241,91 +249,37 @@ static BOOLEAN DiskFltSpoofStorageDescriptor(
 
     serialField = (PUCHAR)outputBuffer + serialOffset;
     available = validLength - serialOffset;
-    while (realLength < available && serialField[realLength] != 0) {
+
+    // Копия настоящего значения для журнала: ApplySerialField пишет поверх.
+    while (realLength < available &&
+           realLength < (ULONG)DISKFLT_SERIAL_PRINT_MAX &&
+           serialField[realLength] != 0) {
+        UCHAR value = serialField[realLength];
+
+        realPrint[realLength] = (value >= 0x20 && value <= 0x7E) ? (CHAR)value : '.';
         realLength++;
     }
-    if (realLength == 0 || realLength == available) {
-        return FALSE;
-    }
+    realPrint[realLength] = '\0';
 
-    if (!DiskFltIdentityBuildSerial(serialField, realLength, Plan->Seed,
-                                    serial, &serialLength)) {
+    if (!DiskFltIdentityApplySerialField(serialField,
+                                        available,
+                                        Plan->DeviceKey,
+                                        Plan->Seed,
+                                        serial,
+                                        &serialLength)) {
         DbgPrint(DISKFLT_TAG "query spoof: серийник не распознан, "
                  "ответ не меняем\n");
         return FALSE;
     }
-    if (serialLength + 1 > available) {
-        return FALSE;
-    }
 
-    RtlZeroMemory(realPrint, sizeof(realPrint));
-    for (i = 0; i < realLength && i < (ULONG)DISKFLT_SERIAL_PRINT_MAX; i++) {
-        UCHAR value = serialField[i];
-
-        realPrint[i] = (value >= 0x20 && value <= 0x7E) ? (CHAR)value : '.';
-    }
     RtlZeroMemory(serialPrint, sizeof(serialPrint));
-    RtlCopyMemory(serialPrint, serial, serialLength);
-
-    RtlCopyMemory(serialField, serial, serialLength);
-    serialField[serialLength] = 0;
+    for (i = 0; i < serialLength; i++) {
+        serialPrint[i] = (CHAR)serial[i];
+    }
 
     DbgPrint(DISKFLT_TAG "query spoof: serial \"%s\" -> \"%s\" (offset 0x%lX)\n",
              realPrint, serialPrint, serialOffset);
     return TRUE;
-}
-
-// Читает серийник из слов 10..19 в обычном порядке байт, без печати: для
-// вывода есть DiskFltAtaCopyString, а здесь нужна точная строка для хэша.
-static VOID DiskFltAtaReadSerial(
-    _In_reads_(DISKFLT_ATA_IDENTIFY_SIZE) const UCHAR *Block,
-    _Out_writes_(DISKFLT_ATA_SERIAL_MAX) PUCHAR Serial)
-{
-    ULONG i;
-
-    for (i = 0; i < DISKFLT_ATA_SERIAL_WORDS; i++) {
-        Serial[i * 2] = Block[DISKFLT_ATA_SERIAL_OFFSET + i * 2 + 1];
-        Serial[i * 2 + 1] = Block[DISKFLT_ATA_SERIAL_OFFSET + i * 2];
-    }
-}
-
-// Пишет серийник в слова 10..19. Хвост поля добивается пробелами: так делают
-// настоящие накопители, и строка остаётся корректной при любой длине.
-static VOID DiskFltAtaWriteSerial(
-    _Inout_updates_(DISKFLT_ATA_IDENTIFY_SIZE) PUCHAR Block,
-    _In_reads_(Length) const UCHAR *Serial,
-    _In_ ULONG Length)
-{
-    UCHAR field[DISKFLT_ATA_SERIAL_MAX];
-    ULONG i;
-
-    RtlFillMemory(field, sizeof(field), 0x20);
-    if (Length > DISKFLT_ATA_SERIAL_MAX) {
-        Length = DISKFLT_ATA_SERIAL_MAX;
-    }
-    RtlCopyMemory(field, Serial, Length);
-
-    for (i = 0; i < DISKFLT_ATA_SERIAL_WORDS; i++) {
-        Block[DISKFLT_ATA_SERIAL_OFFSET + i * 2] = field[i * 2 + 1];
-        Block[DISKFLT_ATA_SERIAL_OFFSET + i * 2 + 1] = field[i * 2];
-    }
-}
-
-// Контрольная сумма IDENTIFY: слово 255 - дополнение до нуля суммы слов
-// 0..254, поэтому сумма всех 256 слов равна нулю. Без пересчёта подменённый
-// блок перестал бы проходить проверку у любой утилиты, которая её делает.
-static VOID DiskFltAtaUpdateChecksum(
-    _Inout_updates_(DISKFLT_ATA_IDENTIFY_SIZE) PUCHAR Block)
-{
-    ULONG sum = 0;
-    ULONG i;
-
-    for (i = 0; i < 255; i++) {
-        sum += (ULONG)Block[i * 2] | ((ULONG)Block[i * 2 + 1] << 8);
-    }
-    sum = (0u - sum) & 0xFFFFu;
-    Block[DISKFLT_ATA_IDENTIFY_SIZE - 2] = (UCHAR)(sum & 0xFF);
-    Block[DISKFLT_ATA_IDENTIFY_SIZE - 1] = (UCHAR)((sum >> 8) & 0xFF);
 }
 
 // Подменяет серийник в готовом блоке IDENTIFY DEVICE (512 байт).
@@ -336,24 +290,35 @@ static BOOLEAN DiskFltSpoofIdentifyBlock(
     UCHAR real[DISKFLT_ATA_SERIAL_MAX];
     UCHAR serial[DISKFLT_IDENTITY_SERIAL_MAX];
     ULONG serialLength = 0;
+    ULONG i;
     CHAR realPrint[DISKFLT_ATA_SERIAL_MAX + 1];
     CHAR serialPrint[DISKFLT_IDENTITY_SERIAL_MAX + 1];
 
-    DiskFltAtaReadSerial(Block, real);
-    if (!DiskFltIdentityBuildSerial(real, DISKFLT_ATA_SERIAL_MAX, Plan->Seed,
+    DiskFltIdentityAtaReadSerial(Block, real);
+    if (!DiskFltIdentityBuildSerial(Plan->DeviceKey, Plan->Seed,
+                                    real, DISKFLT_ATA_SERIAL_MAX,
                                     serial, &serialLength)) {
         DbgPrint(DISKFLT_TAG "ata spoof: серийник не распознан, "
                  "блок не меняем\n");
         return FALSE;
     }
 
-    DiskFltAtaCopyString(real, DISKFLT_ATA_SERIAL_WORDS, realPrint,
-                         DISKFLT_ATA_SERIAL_MAX);
+    // Значение уже в обычном порядке байт: печатаем как есть, без повторной
+    // перестановки, которую делает DiskFltAtaCopyString.
+    for (i = 0; i < DISKFLT_ATA_SERIAL_MAX; i++) {
+        realPrint[i] = (CHAR)real[i];
+    }
+    realPrint[DISKFLT_ATA_SERIAL_MAX] = '\0';
+    while (i > 0 && (realPrint[i - 1] == ' ' || realPrint[i - 1] == '\0')) {
+        realPrint[--i] = '\0';
+    }
     RtlZeroMemory(serialPrint, sizeof(serialPrint));
-    RtlCopyMemory(serialPrint, serial, serialLength);
+    for (i = 0; i < serialLength; i++) {
+        serialPrint[i] = (CHAR)serial[i];
+    }
 
-    DiskFltAtaWriteSerial(Block, serial, serialLength);
-    DiskFltAtaUpdateChecksum(Block);
+    DiskFltIdentityAtaWriteSerial(Block, serial, serialLength);
+    DiskFltIdentityAtaUpdateChecksum(Block);
 
     DbgPrint(DISKFLT_TAG "ata spoof: IDENTIFY serial \"%s\" -> \"%s\", "
              "слово 255 пересчитано\n", realPrint, serialPrint);
@@ -760,7 +725,7 @@ static VOID DiskFltEvtIoDeviceControl(
         DiskFltForwardRequest(context,
                               Request,
                               DiskFltStorageQueryComplete,
-                              DiskFltPrepareSpoofPlan(Request));
+                              DiskFltPrepareSpoofPlan(Request, context));
         break;
 
     case IOCTL_ATA_PASS_THROUGH:
@@ -774,7 +739,7 @@ static VOID DiskFltEvtIoDeviceControl(
         DiskFltForwardRequest(context,
                               Request,
                               DiskFltAtaPassThroughComplete,
-                              DiskFltPrepareSpoofPlan(Request));
+                              DiskFltPrepareSpoofPlan(Request, context));
         break;
 
     default:
@@ -844,6 +809,75 @@ static VOID DiskFltEvtDeviceCleanup(
              context->OtherDeviceControlCount);
 }
 
+// Номер устройства берётся у нижнего стека, а не у наблюдаемой строки: это
+// постоянный идентификатор диска, по которому и выводится серийник.
+// EvtDevicePrepareHardware - первое место, где нижние драйверы уже запущены
+// и синхронный IOCTL вниз безопасен. Таймаут страхует загрузку, если стек
+// почему-то не ответит.
+static NTSTATUS DiskFltQueryDeviceNumber(
+    _In_ WDFDEVICE Device,
+    _Out_ PSTORAGE_DEVICE_NUMBER Number)
+{
+    WDF_MEMORY_DESCRIPTOR output;
+    WDF_REQUEST_SEND_OPTIONS options;
+    WDFIOTARGET target;
+
+    target = WdfDeviceGetIoTarget(Device);
+    if (target == WDF_NO_HANDLE) {
+        return STATUS_INVALID_DEVICE_STATE;
+    }
+
+    WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&output, Number, sizeof(*Number));
+    WDF_REQUEST_SEND_OPTIONS_INIT(&options, WDF_REQUEST_SEND_OPTION_TIMEOUT);
+    options.Timeout = WDF_REL_TIMEOUT_IN_SEC(5);
+
+    return WdfIoTargetSendIoctlSynchronously(target,
+                                             WDF_NO_HANDLE,
+                                             IOCTL_STORAGE_GET_DEVICE_NUMBER,
+                                             NULL,
+                                             &output,
+                                             &options,
+                                             NULL);
+}
+
+static NTSTATUS DiskFltEvtDevicePrepareHardware(
+    _In_ WDFDEVICE Device,
+    _In_ WDFCMRESLIST ResourcesRaw,
+    _In_ WDFCMRESLIST ResourcesTranslated)
+{
+    PDISKFLT_DEVICE_CONTEXT context = DiskFltGetDeviceContext(Device);
+    STORAGE_DEVICE_NUMBER number;
+    ULONG key;
+    NTSTATUS status;
+
+    UNREFERENCED_PARAMETER(ResourcesRaw);
+    UNREFERENCED_PARAMETER(ResourcesTranslated);
+
+    RtlZeroMemory(&number, sizeof(number));
+    status = DiskFltQueryDeviceNumber(Device, &number);
+    if (!NT_SUCCESS(status)) {
+        // Ключа нет: синтетический серийник будет выведен из наблюдаемой
+        // строки, и согласованность путей уже не гарантируется.
+        context->DeviceKey = 0;
+        DbgPrint(DISKFLT_TAG "device key: номер устройства недоступен "
+                 "(0x%08lX), ключом станет наблюдаемая строка\n", status);
+        return STATUS_SUCCESS;
+    }
+
+    // Номер и тип вместе разводят диск и, например, CD-ROM с тем же номером.
+    key = (number.DeviceNumber * 2654435761u) ^ number.DeviceType;
+    if (key == 0) {
+        key = 1;   // 0 зарезервирован за "ключа нет"
+    }
+    context->DeviceKey = key;
+
+    DbgPrint(DISKFLT_TAG "device key: number=%lu type=%lu partition=%lu "
+             "key=0x%08lX\n",
+             number.DeviceNumber, number.DeviceType,
+             number.PartitionNumber, key);
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS DiskFltEvtDeviceAdd(
     _In_ WDFDRIVER Driver,
     _Inout_ PWDFDEVICE_INIT DeviceInit)
@@ -852,12 +886,17 @@ NTSTATUS DiskFltEvtDeviceAdd(
     WDFDEVICE device = NULL;
     WDF_OBJECT_ATTRIBUTES attributes;
     WDF_IO_QUEUE_CONFIG queueConfig;
+    WDF_PNPPOWER_EVENT_CALLBACKS pnpCallbacks;
     PDISKFLT_DEVICE_CONTEXT context;
 
     UNREFERENCED_PARAMETER(Driver);
 
     // Фильтру нельзя создавать своё имя устройства: он живёт в чужом стеке.
     WdfFdoInitSetFilter(DeviceInit);
+
+    WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pnpCallbacks);
+    pnpCallbacks.EvtDevicePrepareHardware = DiskFltEvtDevicePrepareHardware;
+    WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnpCallbacks);
 
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, DISKFLT_DEVICE_CONTEXT);
     attributes.EvtCleanupCallback = DiskFltEvtDeviceCleanup;
@@ -870,6 +909,8 @@ NTSTATUS DiskFltEvtDeviceAdd(
 
     context = DiskFltGetDeviceContext(device);
     context->Device = device;
+    // До PrepareHardware ключа нет: серийник считается по наблюдаемой строке.
+    context->DeviceKey = 0;
 
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&queueConfig, WdfIoQueueDispatchParallel);
     // Фильтр не управляет питанием: очередь должна разбирать запросы в любом D-state.

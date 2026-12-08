@@ -35,6 +35,9 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <WarningLevel>Level4</WarningLevel>
+      <!-- DISKFLT_KERNEL выбирает ядерные типы в identity_format.c: тот же
+           файл собирает SpoofCoreTests, но уже с windows.h. -->
+      <PreprocessorDefinitions>DISKFLT_KERNEL=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalOptions>/GS- /guard:cf %(AdditionalOptions)</AdditionalOptions>
       <ExceptionHandling></ExceptionHandling>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
@@ -51,9 +54,11 @@
     <ClCompile Include="..\src\driver\main.c" />
     <ClCompile Include="..\src\driver\diskflt.c" />
     <ClCompile Include="..\src\driver\identity.c" />
+    <ClCompile Include="..\src\driver\identity_format.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\src\driver\identity.h" />
+    <ClInclude Include="..\src\driver\identity_format.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\src\driver\SpoofCore.inf" />
