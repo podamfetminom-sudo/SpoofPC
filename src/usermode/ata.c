@@ -9,13 +9,18 @@
 //
 // Печатается блок из 512 байт целиком, слово 255, сумма байт 0..509 и
 // серийник после байтового свопа. Слово 255 в IDENTIFY собрано так, что
-// (сумма байт 0..509 + младший байт слова 255) mod 256 = 0; старший байт
-// остаётся 0x00. Это и проверяется по выводу.
+// (сумма байт 0..509 + младший байт слова 255) mod 256 = 0.
+//
+// Старший байт слова 255 у части SATA-дисков равен 0xA5, и драйвер его не
+// трогает. Критерий приёмки - «старший байт не изменился», а не «равен 0x00».
+// Если диск отдаёт слово 255 ровно нулевым, контрольная сумма не реализована
+// и блок не трогается: «НЕ сошлась» при выключенном профиле - это норма.
 // ---------------------------------------------------------------------------
 
 #include "spoofpc.h"
 #include <winioctl.h>
 #include <ntddscsi.h>
+#include <malloc.h>
 #include "../driver/identity_format.h"
 
 #define SPOOF_ATA_DRIVES     16
@@ -73,11 +78,16 @@ static void SpoofAtaHex(const BYTE *Data, DWORD Length)
 }
 
 // Один IDENTIFY с диска. Возвращает TRUE, если порт принял запрос.
-static BOOL SpoofAtaIdentify(HANDLE Device, BYTE *Block, DWORD Length)
+// ErrorRegister - CurrentTaskFile[0] из вернувшейся структуры: при отказе
+// устройства это единственный признак, кроме кода IOCTL.
+static BOOL SpoofAtaIdentify(HANDLE Device, BYTE *Block, DWORD Length,
+                             UCHAR *ErrorRegister)
 {
     ATA_PASS_THROUGH_DIRECT atad;
     DWORD returned = 0;
+    BOOL ok;
 
+    *ErrorRegister = 0;
     if (Length < DISKFLT_ATA_IDENTIFY_SIZE) {
         return FALSE;
     }
@@ -93,9 +103,11 @@ static BOOL SpoofAtaIdentify(HANDLE Device, BYTE *Block, DWORD Length)
     atad.DataBuffer = Block;
     atad.CurrentTaskFile[6] = SPOOF_ATA_IDENTIFY;
 
-    return DeviceIoControl(Device, IOCTL_ATA_PASS_THROUGH_DIRECT,
-                           &atad, (DWORD)sizeof(atad),
-                           &atad, (DWORD)sizeof(atad), &returned, NULL) != FALSE;
+    ok = DeviceIoControl(Device, IOCTL_ATA_PASS_THROUGH_DIRECT,
+                         &atad, (DWORD)sizeof(atad),
+                         &atad, (DWORD)sizeof(atad), &returned, NULL) != FALSE;
+    *ErrorRegister = atad.CurrentTaskFile[0];
+    return ok;
 }
 
 BOOL SpoofCommandAta(int Argc, wchar_t **Argv)
@@ -111,11 +123,19 @@ BOOL SpoofCommandAta(int Argc, wchar_t **Argv)
     SpoofLogSetPlain(TRUE);
 
     for (index = 0; index < SPOOF_ATA_DRIVES; index++) {
-        BYTE block[DISKFLT_ATA_IDENTIFY_SIZE];
+        // Выравнивание под DMA: с невыровненным буфером порт вправе ответить
+        // ERROR_INVALID_PARAMETER (87), и тогда ошибка не в фильтре.
+        BYTE *block = (BYTE *)_aligned_malloc(DISKFLT_ATA_IDENTIFY_SIZE, 4096);
         char serial[DISKFLT_ATA_SERIAL_MAX + 1];
         HANDLE device;
         UCHAR sum = 0;
+        UCHAR errorRegister = 0;
         ULONG i;
+
+        if (block == NULL) {
+            LOG_ERROR(L"не удалось выделить буфер под блок IDENTIFY");
+            return FALSE;
+        }
 
         (void)swprintf_s(path, _countof(path),
                          L"\\\\.\\PhysicalDrive%lu", (unsigned long)index);
@@ -137,15 +157,21 @@ BOOL SpoofCommandAta(int Argc, wchar_t **Argv)
                        error != ERROR_PATH_NOT_FOUND) {
                 LOG_WARN(L"%s: не открылся, ошибка %lu", path, error);
             }
+            _aligned_free(block);
             continue;
         }
         found = TRUE;
 
         LOG_INFO(L"=== %s (ATA IDENTIFY) ===", path);
-        if (!SpoofAtaIdentify(device, block, sizeof(block))) {
-            LOG_WARN(L"%s: IOCTL_ATA_PASS_THROUGH_DIRECT: ошибка %lu",
-                     path, GetLastError());
+        if (!SpoofAtaIdentify(device, block, DISKFLT_ATA_IDENTIFY_SIZE,
+                              &errorRegister)) {
+            DWORD error = GetLastError();
+
+            LOG_WARN(L"%s: IOCTL_ATA_PASS_THROUGH_DIRECT: ошибка %lu, "
+                     L"регистр ошибки 0x%02X",
+                     path, error, (unsigned)errorRegister);
             CloseHandle(device);
+            _aligned_free(block);
             continue;
         }
 
@@ -173,6 +199,7 @@ BOOL SpoofCommandAta(int Argc, wchar_t **Argv)
         LOG_INFO(L"серийник после байтового свопа: \"%S\"", serial);
 
         CloseHandle(device);
+        _aligned_free(block);
     }
 
     if (!found) {

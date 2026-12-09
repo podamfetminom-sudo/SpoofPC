@@ -19,6 +19,7 @@
 #include <winioctl.h>
 #include <ntddscsi.h>
 #include <ntddstor.h>
+#include <malloc.h>
 #include "../driver/identity.h"
 
 #define SPOOF_DUMP_DRIVES        16
@@ -107,7 +108,7 @@ static BOOL SpoofDumpInquiry(HANDLE Device, BYTE Page, const char *Tag,
     Io->Sptd.CdbLength = 6;
     Io->Sptd.DataIn = SCSI_IOCTL_DATA_IN;
     Io->Sptd.SenseInfoLength = SPOOF_DUMP_SENSE_LENGTH;
-    Io->Sptd.SenseInfoOffset = (ULONG)sizeof(Io->Sptd);
+    Io->Sptd.SenseInfoOffset = (ULONG)FIELD_OFFSET(SPOOF_DUMP_IO, Sense);
     Io->Sptd.DataTransferLength = DataSize;
     Io->Sptd.TimeOutValue = SPOOF_DUMP_TIMEOUT;
     Io->Sptd.DataBuffer = Data;
@@ -139,23 +140,32 @@ static BOOL SpoofDumpInquiry(HANDLE Device, BYTE Page, const char *Tag,
 
 static BOOL SpoofDumpVpd(HANDLE Device, BYTE Page)
 {
-    BYTE buffer[SPOOF_DUMP_VPD_MAX];
+    // Выравнивание под DMA: с невыровненным буфером порт вправе ответить
+    // ERROR_INVALID_PARAMETER (87), и тогда причина не в фильтре.
+    BYTE *buffer = (BYTE *)_aligned_malloc(SPOOF_DUMP_VPD_MAX, 4096);
     SPOOF_DUMP_IO io;
     DWORD length;
     char tag[32];
 
+    if (buffer == NULL) {
+        LOG_ERROR(L"не удалось выделить буфер под страницу VPD");
+        return FALSE;
+    }
+
     (void)sprintf_s(tag, sizeof(tag), "VPD 0x%02X", (unsigned)Page);
-    if (!SpoofDumpInquiry(Device, Page, tag, buffer, sizeof(buffer), &io)) {
+    if (!SpoofDumpInquiry(Device, Page, tag, buffer, SPOOF_DUMP_VPD_MAX, &io)) {
+        _aligned_free(buffer);
         return FALSE;
     }
 
     // Длину берём из заголовка страницы: DeviceIoControl возвращает размер
     // структуры, а Resid есть не во всех вариантах SCSI_PASS_THROUGH_DIRECT.
     length = DISKFLT_VPD_HEADER + (DWORD)buffer[3];
-    if (length > sizeof(buffer)) {
-        length = sizeof(buffer);
+    if (length > SPOOF_DUMP_VPD_MAX) {
+        length = SPOOF_DUMP_VPD_MAX;
     }
     SpoofDumpHex(tag, buffer, length);
+    _aligned_free(buffer);
     return TRUE;
 }
 
@@ -218,7 +228,7 @@ BOOL SpoofCommandDump(int Argc, wchar_t **Argv)
 
     for (index = 0; index < SPOOF_DUMP_DRIVES; index++) {
         HANDLE device;
-        BYTE page83[SPOOF_DUMP_VPD_MAX];
+        BYTE *page83;
         SPOOF_DUMP_IO io;
         DWORD length;
 
@@ -250,6 +260,12 @@ BOOL SpoofCommandDump(int Argc, wchar_t **Argv)
             continue;
         }
         found = TRUE;
+        page83 = (BYTE *)_aligned_malloc(SPOOF_DUMP_VPD_MAX, 4096);
+        if (page83 == NULL) {
+            LOG_ERROR(L"не удалось выделить буфер под страницу 0x83");
+            CloseHandle(device);
+            return FALSE;
+        }
 
         LOG_INFO(L"=== %s ===", path);
         (void)SpoofDumpProperty(device, StorageDeviceProperty, "device descriptor");
@@ -260,15 +276,17 @@ BOOL SpoofCommandDump(int Argc, wchar_t **Argv)
         // Разбор 0x83 отдельным запросом: буфер первого уже напечатан.
         // Второй запрос показывает, изменился ли ответ между двумя подряд
         // INQUIRY - это ловит подмену, которая зависит от порядка запросов.
-        if (SpoofDumpInquiry(device, 0x83, "0x83", page83, sizeof(page83), &io) &&
+        if (SpoofDumpInquiry(device, 0x83, "0x83", page83,
+                             SPOOF_DUMP_VPD_MAX, &io) &&
             io.Sptd.ScsiStatus == 0) {
             length = DISKFLT_VPD_HEADER + (DWORD)page83[3];
-            if (length > sizeof(page83)) {
-                length = sizeof(page83);
+            if (length > SPOOF_DUMP_VPD_MAX) {
+                length = SPOOF_DUMP_VPD_MAX;
             }
             SpoofDumpDesignators(page83, length);
         }
 
+        _aligned_free(page83);
         CloseHandle(device);
     }
 
