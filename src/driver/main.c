@@ -17,10 +17,8 @@
 
 #define DISKFLT_TAG "[SpoofPC:DiskFlt] "
 
-// __DATE__/__TIME__ ломают детерминированную сборку (и /W4 ругается на
-// устаревший формат): версия сборки задаётся здесь.
-#define SPOOF_BUILD_DATE "2026-12-07"
-#define SPOOF_BUILD_TIME "00:00"
+// __DATE__/__TIME__ ломают детерминированную сборку: версия задаётся в
+// identity.h (DISKFLT_BUILD_*), оттуда же её читает SpoofPC.exe status.
 
 // Реализация в diskflt.c.
 NTSTATUS DiskFltEvtDeviceAdd(
@@ -169,6 +167,33 @@ static VOID DiskFltEvtControlDeviceControl(
         WdfRequestComplete(Request, STATUS_SUCCESS);
         return;
 
+    case IOCTL_DISKFLT_QUERY_VERSION: {
+        PDISKFLT_VERSION version;
+
+        if (OutputBufferLength < sizeof(DISKFLT_VERSION)) {
+            WdfRequestComplete(Request, STATUS_BUFFER_TOO_SMALL);
+            return;
+        }
+        status = WdfRequestRetrieveOutputBuffer(Request,
+                                               sizeof(DISKFLT_VERSION),
+                                               &buffer,
+                                               &used);
+        if (!NT_SUCCESS(status) || buffer == NULL) {
+            WdfRequestComplete(Request, status);
+            return;
+        }
+
+        // Строка - литерал времени компиляции: форматировать нечего.
+        version = (PDISKFLT_VERSION)buffer;
+        RtlZeroMemory(version, sizeof(*version));
+        version->Size = (ULONG)sizeof(*version);
+        version->BuildLength = (ULONG)(sizeof(DISKFLT_BUILD_STRING) - 1);
+        RtlCopyMemory(version->Build, DISKFLT_BUILD_STRING, version->BuildLength);
+        WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS,
+                                          sizeof(DISKFLT_VERSION));
+        return;
+    }
+
     default:
         WdfRequestComplete(Request, STATUS_INVALID_DEVICE_REQUEST);
         return;
@@ -247,8 +272,8 @@ NTSTATUS DriverEntry(
     WDFDRIVER driver;
     NTSTATUS status;
 
-    DbgPrint(DISKFLT_TAG "DriverEntry: KMDF-фильтр DiskDrive, сборка %s %s\n",
-             SPOOF_BUILD_DATE, SPOOF_BUILD_TIME);
+    DbgPrint(DISKFLT_TAG "DriverEntry: KMDF-фильтр DiskDrive, сборка %s\n",
+             DISKFLT_BUILD_STRING);
 
     // Спинлок и путь к реестру обязаны быть готовы до первого диска: их
     // читают dispatch-рутины, а профиль ещё и поднимается из Parameters.

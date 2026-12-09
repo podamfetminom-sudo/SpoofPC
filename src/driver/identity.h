@@ -62,6 +62,21 @@ typedef struct _DISKFLT_EVENTS_HEADER {
     ULONG Returned;
 } DISKFLT_EVENTS_HEADER, *PDISKFLT_EVENTS_HEADER;
 
+// Версия сборки драйвера. Нужна, чтобы после pnputil и перезагрузки отличить
+// загруженный билд от предыдущего: файл .sys в системе могут заменить, а старый
+// образ до перезагрузки остаётся в памяти. Строка задаётся здесь, а не в
+// __DATE__: сборка должна быть детерминированной.
+#define DISKFLT_BUILD_DATE   "2026-12-09"
+#define DISKFLT_BUILD_TIME   "00:00"
+#define DISKFLT_BUILD_STRING DISKFLT_BUILD_DATE " " DISKFLT_BUILD_TIME
+#define DISKFLT_VERSION_MAX  32
+
+typedef struct _DISKFLT_VERSION {
+    ULONG Size;
+    ULONG BuildLength;
+    char Build[DISKFLT_VERSION_MAX];   // "2026-12-09 00:00", без завершающего 0
+} DISKFLT_VERSION, *PDISKFLT_VERSION;
+
 #define DISKFLT_EVENT_PROPERTY_NONE 0xFFFFFFFF
 
 // Канал управления: единственный control-device драйвера.
@@ -77,6 +92,8 @@ typedef struct _DISKFLT_EVENTS_HEADER {
     CTL_CODE(FILE_DEVICE_DISK, 0x0805, METHOD_BUFFERED, FILE_READ_DATA)
 #define IOCTL_DISKFLT_CLEAR_EVENTS \
     CTL_CODE(FILE_DEVICE_DISK, 0x0806, METHOD_BUFFERED, FILE_WRITE_DATA)
+#define IOCTL_DISKFLT_QUERY_VERSION \
+    CTL_CODE(FILE_DEVICE_DISK, 0x0807, METHOD_BUFFERED, FILE_READ_DATA)
 
 // GUID интерфейса канала: {6C1F4A82-3D77-4E1B-9C5A-2E8B7F0D4A13}. Значение
 // задано макросом, чтобы драйвер и клиент не разошлись при правке.

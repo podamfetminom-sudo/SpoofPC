@@ -61,6 +61,47 @@ static HANDLE SpoofProfileOpen(void)
     return device;
 }
 
+// Сборка загруженного драйвера: без неё после pnputil и перезагрузки не
+// отличить новый билд от прежнего - имя файла и каталог одинаковые.
+BOOL SpoofQueryDriverBuild(wchar_t *Buffer, size_t Chars)
+{
+    DISKFLT_VERSION version;
+    DWORD returned = 0;
+    HANDLE device;
+    int wide;
+
+    if (Buffer == NULL || Chars < 2) {
+        return FALSE;
+    }
+    Buffer[0] = L'\0';
+
+    device = SpoofProfileOpen();
+    if (device == INVALID_HANDLE_VALUE) {
+        return FALSE;
+    }
+
+    ZeroMemory(&version, sizeof(version));
+    if (!DeviceIoControl(device, IOCTL_DISKFLT_QUERY_VERSION, NULL, 0,
+                         &version, sizeof(version), &returned, NULL) ||
+        returned < sizeof(DISKFLT_VERSION) ||
+        version.Size != sizeof(DISKFLT_VERSION) ||
+        version.BuildLength == 0 ||
+        version.BuildLength > DISKFLT_VERSION_MAX) {
+        CloseHandle(device);
+        return FALSE;
+    }
+
+    wide = MultiByteToWideChar(CP_UTF8, 0, version.Build,
+                               (int)version.BuildLength, Buffer, (int)Chars - 1);
+    CloseHandle(device);
+    if (wide <= 0) {
+        Buffer[0] = L'\0';
+        return FALSE;
+    }
+    Buffer[wide] = L'\0';
+    return TRUE;
+}
+
 // wcstoul с базой 0: seed можно задать и десятичным, и 0x-числом.
 static BOOL SpoofProfileParseSeed(const wchar_t *Text, ULONG *Seed)
 {
@@ -178,6 +219,17 @@ BOOL SpoofCommandEvents(int Argc, wchar_t **Argv)
     // Журнал сохраняется в файл и сравнивается глазами, а не побайтово, но
     // метки времени в нём только мешают: записи уже пронумерованы.
     SpoofLogSetPlain(TRUE);
+
+    // Сборка в заголовке: иначе непонятно, какой билд эти события записал.
+    {
+        wchar_t build[SPOOFPC_BUILD_MAX];
+
+        if (SpoofQueryDriverBuild(build, _countof(build))) {
+            LOG_INFO(L"сборка драйвера: %s", build);
+        } else {
+            LOG_INFO(L"сборка драйвера: не прочитана");
+        }
+    }
 
     device = SpoofProfileOpen();
     if (device == INVALID_HANDLE_VALUE) {

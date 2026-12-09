@@ -38,6 +38,8 @@
 // Пределы буферов: pnputil /enum-drivers на большом хосте печатает десятки
 // килобайт, поэтому читаем с запасом, но фиксированно.
 #define SPOOFPC_PROC_OUTPUT_MAX  (64 * 1024)
+// Строка сборки драйвера: дата и время, которые он сообщает сам.
+#define SPOOFPC_BUILD_MAX        64
 #define SPOOFPC_THUMBPRINT_MAX   64
 #define SPOOFPC_REASON_MAX       256
 
@@ -81,8 +83,15 @@ BOOL SpoofCommandProfile(int Argc, wchar_t **Argv);
 // profile.c: кольцевой буфер событий драйвера (что именно читают потребители).
 BOOL SpoofCommandEvents(int Argc, wchar_t **Argv);
 
+// profile.c: сборка загруженного драйвера через IOCTL_DISKFLT_QUERY_VERSION.
+// FALSE - сервис не отвечает (не запущен или старая версия без IOCTL).
+BOOL SpoofQueryDriverBuild(wchar_t *Buffer, size_t Chars);
+
 // dump.c: сырые ответы диска - дескриптор, DUID и VPD 0x80/0x83.
 BOOL SpoofCommandDump(int Argc, wchar_t **Argv);
+
+// ata.c: сырой блок IDENTIFY DEVICE (0xEC) с каждого диска.
+BOOL SpoofCommandAta(int Argc, wchar_t **Argv);
 
 // install.c
 BOOL SpoofIsElevated(void);

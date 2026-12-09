@@ -614,6 +614,41 @@ BOOL SpoofCommandStatus(const wchar_t *ExeDir)
         LOG_INFO(L"сервис %s: не зарегистрирован", SPOOFPC_SERVICE_NAME);
     }
 
+    // Сборка загруженного образа и время файла в системе: по ним видно, тот ли
+    // билд работает и тот ли лежит на диске (образ обновляется после
+    // перезагрузки, файл - сразу).
+    {
+        wchar_t build[SPOOFPC_BUILD_MAX];
+        WIN32_FILE_ATTRIBUTE_DATA info;
+
+        if (SpoofQueryDriverBuild(build, _countof(build))) {
+            LOG_INFO(L"загруженный драйвер: сборка %s", build);
+        } else {
+            LOG_INFO(L"загруженный драйвер: сборка не прочитана "
+                     L"(сервис не запущен или билд без версии)");
+        }
+
+        if (ExpandEnvironmentStringsW(
+                L"%SystemRoot%\\System32\\drivers\\" SPOOFPC_SYS_NAME,
+                path, _countof(path)) != 0 &&
+            GetFileAttributesExW(path, GetFileExInfoStandard, &info)) {
+            SYSTEMTIME local;
+
+            if (FileTimeToSystemTime(&info.ftLastWriteTime, &local)) {
+                LOG_INFO(L"%s в системе: %04u-%02u-%02u %02u:%02u:%02u UTC",
+                         SPOOFPC_SYS_NAME,
+                         (unsigned)local.wYear,
+                         (unsigned)local.wMonth,
+                         (unsigned)local.wDay,
+                         (unsigned)local.wHour,
+                         (unsigned)local.wMinute,
+                         (unsigned)local.wSecond);
+            }
+        } else {
+            LOG_INFO(L"%s в системе: не найден", SPOOFPC_SYS_NAME);
+        }
+    }
+
     SpoofJoinPath(path, _countof(path), ExeDir, SPOOFPC_SYS_NAME);
     LOG_INFO(L"%s рядом с exe: %s", SPOOFPC_SYS_NAME,
              SpoofFileExists(path) ? L"есть" : L"нет");

@@ -2,8 +2,8 @@
 // main.c - точка входа SpoofPC.exe.
 //
 // Без аргументов крутится меню, с аргументом выполняется одна команда:
-//   install | uninstall | status | profile show|on|off |
-//   testsigning on | testsigning off | --help
+//   install | uninstall | status | profile show|on|off | dump | ata |
+//   events | testsigning on | testsigning off | --help
 // Коды возврата: 0 - успех, 1 - шаг не выполнен, 2 - неверные аргументы.
 // ---------------------------------------------------------------------------
 
@@ -22,6 +22,7 @@ static void SpoofUsage(void)
     LOG_INFO(L"  SpoofPC.exe events              последние события драйвера");
     LOG_INFO(L"  SpoofPC.exe events clear        очистить журнал событий");
     LOG_INFO(L"  SpoofPC.exe dump                сырые ответы: дескриптор, DUID, VPD 0x80/0x83");
+    LOG_INFO(L"  SpoofPC.exe ata                 сырой блок ATA IDENTIFY (0xEC) с проверкой слова 255");
     LOG_INFO(L"  SpoofPC.exe testsigning on      включить тестовый режим");
     LOG_INFO(L"  SpoofPC.exe testsigning off     выключить тестовый режим");
     LOG_INFO(L"  SpoofPC.exe --help              эта справка");
@@ -156,6 +157,8 @@ int wmain(int argc, wchar_t **argv)
         result = SpoofCommandEvents(argc, argv) ? 0 : 1;
     } else if (_wcsicmp(argv[1], L"dump") == 0) {
         result = SpoofCommandDump(argc, argv) ? 0 : 1;
+    } else if (_wcsicmp(argv[1], L"ata") == 0) {
+        result = SpoofCommandAta(argc, argv) ? 0 : 1;
     } else if (_wcsicmp(argv[1], L"testsigning") == 0) {
         if (argc < 3) {
             LOG_ERROR(L"testsigning требует on или off");
