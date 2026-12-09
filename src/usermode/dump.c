@@ -191,6 +191,10 @@ BOOL SpoofCommandDump(int Argc, wchar_t **Argv)
     UNREFERENCED_PARAMETER(Argc);
     UNREFERENCED_PARAMETER(Argv);
 
+    // Вывод сравнивается побайтово (fc /b off1.txt off2.txt), поэтому без
+    // меток времени: иначе строки различались бы всегда.
+    SpoofLogSetPlain(TRUE);
+
     for (index = 0; index < SPOOF_DUMP_DRIVES; index++) {
         HANDLE device;
         BYTE page83[SPOOF_DUMP_VPD_MAX];

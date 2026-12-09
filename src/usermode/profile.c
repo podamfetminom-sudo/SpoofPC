@@ -175,6 +175,10 @@ BOOL SpoofCommandEvents(int Argc, wchar_t **Argv)
         }
     }
 
+    // Журнал сохраняется в файл и сравнивается глазами, а не побайтово, но
+    // метки времени в нём только мешают: записи уже пронумерованы.
+    SpoofLogSetPlain(TRUE);
+
     device = SpoofProfileOpen();
     if (device == INVALID_HANDLE_VALUE) {
         return FALSE;

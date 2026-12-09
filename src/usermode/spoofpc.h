@@ -46,6 +46,9 @@ BOOL SpoofLogInit(void);
 void SpoofLogClose(void);
 void SpoofLogWrite(const wchar_t *Level, const wchar_t *Format, ...);
 void SpoofLogRaw(const char *Utf8);
+// dump и events печатают данные без метки времени: иначе побайтовое
+// сравнение двух дампов всегда даёт различия.
+void SpoofLogSetPlain(BOOL Plain);
 
 #define LOG_INFO(...)  SpoofLogWrite(L"INFO", __VA_ARGS__)
 #define LOG_STEP(...)  SpoofLogWrite(L"STEP", __VA_ARGS__)

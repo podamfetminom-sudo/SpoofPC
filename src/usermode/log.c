@@ -13,6 +13,7 @@
 #include <strsafe.h>
 
 static HANDLE SpoofLogHandle = INVALID_HANDLE_VALUE;
+static BOOL SpoofLogPlain;
 
 static void SpoofOutBytes(const char *Utf8)
 {
@@ -98,6 +99,13 @@ void SpoofLogClose(void)
     }
 }
 
+// Вывод данных (dump, events): на экран и в файл идёт только тело строки.
+// Метка времени сломала бы побайтовое сравнение двух дампов.
+void SpoofLogSetPlain(BOOL Plain)
+{
+    SpoofLogPlain = Plain;
+}
+
 void SpoofLogRaw(const char *Utf8)
 {
     if (Utf8 == NULL) {
@@ -141,6 +149,17 @@ void SpoofLogWrite(const wchar_t *Level, const wchar_t *Format, ...)
                             (int)sizeof(utf8),
                             NULL,
                             NULL) <= 0) {
+        return;
+    }
+
+    if (SpoofLogPlain) {
+        wchar_t plain[1600];
+        char plainUtf8[4096];
+
+        (void)StringCchPrintfW(plain, _countof(plain), L"%s\r\n", body);
+        (void)WideCharToMultiByte(CP_UTF8, 0, plain, -1, plainUtf8,
+                                  (int)sizeof(plainUtf8), NULL, NULL);
+        SpoofLogRaw(plainUtf8);
         return;
     }
 
