@@ -25,6 +25,9 @@
 #define SPOOF_DUMP_PROPERTY_MAX  4096
 #define SPOOF_DUMP_VPD_MAX       255
 #define SPOOF_DUMP_LINE          16
+#define SPOOF_DUMP_SENSE_LENGTH  32
+// Таймаут порта: ноль не значит "по вкусу", порт передаёт его в SRB как есть.
+#define SPOOF_DUMP_TIMEOUT       30
 
 static void SpoofDumpHex(const char *Tag, const BYTE *Data, DWORD Length)
 {
@@ -96,9 +99,10 @@ static BOOL SpoofDumpVpd(HANDLE Device, BYTE Page)
     sptd.Length = sizeof(sptd);
     sptd.CdbLength = 6;
     sptd.DataIn = SCSI_IOCTL_DATA_IN;
-    sptd.SenseInfoLength = 0;
-    sptd.SenseInfoOffset = 0;
+    sptd.SenseInfoLength = SPOOF_DUMP_SENSE_LENGTH;
+    sptd.SenseInfoOffset = (ULONG)(sizeof(buffer) - SPOOF_DUMP_SENSE_LENGTH);
     sptd.DataTransferLength = sizeof(buffer);
+    sptd.TimeOutValue = SPOOF_DUMP_TIMEOUT;
     sptd.DataBuffer = buffer;
     sptd.Cdb[0] = 0x12;             // INQUIRY
     sptd.Cdb[1] = 0x01;             // EVPD
@@ -106,15 +110,24 @@ static BOOL SpoofDumpVpd(HANDLE Device, BYTE Page)
     sptd.Cdb[3] = 0;
     sptd.Cdb[4] = (BYTE)(sizeof(buffer) - 1);
 
+    (void)sprintf_s(tag, sizeof(tag), "VPD 0x%02X", (unsigned)Page);
+
     if (!DeviceIoControl(Device, IOCTL_SCSI_PASS_THROUGH_DIRECT,
                          &sptd, sizeof(sptd),
                          &sptd, sizeof(sptd), &returned, NULL)) {
-        LOG_WARN(L"VPD 0x%02X: IOCTL_SCSI_PASS_THROUGH_DIRECT: ошибка %lu",
-                 (unsigned)Page, GetLastError());
+        LOG_WARN(L"%S: IOCTL_SCSI_PASS_THROUGH_DIRECT: ошибка %lu",
+                 tag, GetLastError());
+        LOG_WARN(L"%S: ScsiStatus=%u", tag, (unsigned)sptd.ScsiStatus);
         return FALSE;
     }
 
-    (void)sprintf_s(tag, sizeof(tag), "VPD 0x%02X", (unsigned)Page);
+    // Отклонённый INQUIRY и пустые данные выглядят одинаково, а это разные
+    // вещи: статус и sense печатаются всегда.
+    LOG_INFO(L"%S: ScsiStatus=%u", tag, (unsigned)sptd.ScsiStatus);
+    if (sptd.ScsiStatus != 0) {
+        SpoofDumpHex("sense", buffer + (sizeof(buffer) - SPOOF_DUMP_SENSE_LENGTH),
+                     SPOOF_DUMP_SENSE_LENGTH);
+    }
     // Длину берём из заголовка страницы: DeviceIoControl возвращает размер
     // структуры, а Resid есть не во всех вариантах SCSI_PASS_THROUGH_DIRECT.
     length = DISKFLT_VPD_HEADER + (DWORD)buffer[3];
@@ -219,10 +232,11 @@ BOOL SpoofCommandDump(int Argc, wchar_t **Argv)
         sptd.Length = sizeof(sptd);
         sptd.CdbLength = 6;
         sptd.DataIn = SCSI_IOCTL_DATA_IN;
-        sptd.SenseInfoLength = 0;
-        sptd.SenseInfoOffset = 0;
+        sptd.SenseInfoLength = SPOOF_DUMP_SENSE_LENGTH;
+        sptd.SenseInfoOffset = (ULONG)(sizeof(page83) - SPOOF_DUMP_SENSE_LENGTH);
         sptd.DataTransferLength = sizeof(page83);
-            sptd.DataBuffer = page83;
+        sptd.TimeOutValue = SPOOF_DUMP_TIMEOUT;
+        sptd.DataBuffer = page83;
         sptd.Cdb[0] = 0x12;
         sptd.Cdb[1] = 0x01;
         sptd.Cdb[2] = 0x83;
@@ -230,11 +244,22 @@ BOOL SpoofCommandDump(int Argc, wchar_t **Argv)
         if (DeviceIoControl(device, IOCTL_SCSI_PASS_THROUGH_DIRECT,
                             &sptd, sizeof(sptd), &sptd, sizeof(sptd),
                             &returned, NULL)) {
-            length = DISKFLT_VPD_HEADER + (DWORD)page83[3];
-            if (length > sizeof(page83)) {
-                length = sizeof(page83);
+            LOG_INFO(L"0x83: ScsiStatus=%u", (unsigned)sptd.ScsiStatus);
+            if (sptd.ScsiStatus != 0) {
+                SpoofDumpHex("sense",
+                             page83 + (sizeof(page83) - SPOOF_DUMP_SENSE_LENGTH),
+                             SPOOF_DUMP_SENSE_LENGTH);
+            } else {
+                length = DISKFLT_VPD_HEADER + (DWORD)page83[3];
+                if (length > sizeof(page83)) {
+                    length = sizeof(page83);
+                }
+                SpoofDumpDesignators(page83, length);
             }
-            SpoofDumpDesignators(page83, length);
+        } else {
+            LOG_WARN(L"0x83: IOCTL_SCSI_PASS_THROUGH_DIRECT: ошибка %lu, "
+                     L"ScsiStatus=%u",
+                     GetLastError(), (unsigned)sptd.ScsiStatus);
         }
 
         CloseHandle(device);

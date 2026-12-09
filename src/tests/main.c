@@ -442,6 +442,36 @@ static void TestMachineSerials(void)
     Check(memcmp(serial + 1, seagate + 1, length - 1) != 0,
           "Seagate: остальное сгенерировано");
 
+    // Перестройка с новой солью идёт от настоящей строки: та же пара
+    // (строка, соль) даёт то же значение, другая соль - другое.
+    {
+        UCHAR first[DISKFLT_IDENTITY_SERIAL_MAX];
+        UCHAR again[DISKFLT_IDENTITY_SERIAL_MAX];
+        UCHAR other[DISKFLT_IDENTITY_SERIAL_MAX];
+        ULONG firstLength = 0;
+        ULONG againLength = 0;
+        ULONG otherLength = 0;
+
+        Check(DiskFltIdentityBuildSerial(0x1111, 0xAAAA, (const UCHAR *)kingston,
+                                         (ULONG)strlen(kingston),
+                                         first, &firstLength),
+              "соль A: значение построено");
+        Check(DiskFltIdentityBuildSerial(0x1111, 0xBBBB, (const UCHAR *)kingston,
+                                         (ULONG)strlen(kingston),
+                                         other, &otherLength),
+              "соль B: значение построено");
+        Check(firstLength == otherLength &&
+              memcmp(first, other, firstLength) != 0,
+              "соль B: значение отличается от A");
+        Check(DiskFltIdentityBuildSerial(0x1111, 0xAAAA, (const UCHAR *)kingston,
+                                         (ULONG)strlen(kingston),
+                                         again, &againLength),
+              "соль A снова: значение построено");
+        Check(againLength == firstLength &&
+              memcmp(again, first, firstLength) == 0,
+              "соль A снова: значение ровно как в первый раз");
+    }
+
     // Порог OUI: после первых 6 должно остаться не меньше 4 символов.
     // 8 hex-символов (осталось бы 2) - генерируется всё, 10 - OUI остаётся,
     // 12 - тоже.

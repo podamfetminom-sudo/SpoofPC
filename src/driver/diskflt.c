@@ -65,6 +65,11 @@ typedef struct _DISKFLT_DEVICE_CONTEXT {
     UCHAR Serial[DISKFLT_IDENTITY_SERIAL_MAX];
     LONG SerialLength;
     ULONG SerialSeed;   // соль, с которой значение построено
+    // Настоящая строка, из которой выводится синтетика. Хранится отдельно и
+    // всегда до результата: перестройка с новой солью идёт только от неё,
+    // никогда от уже подменённого значения.
+    UCHAR RealSerial[DISKFLT_IDENTITY_SERIAL_MAX];
+    ULONG RealLength;
 } DISKFLT_DEVICE_CONTEXT, *PDISKFLT_DEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DISKFLT_DEVICE_CONTEXT, DiskFltGetDeviceContext)
@@ -181,6 +186,39 @@ typedef struct _DISKFLT_SPOOF_PLAN {
     PDISKFLT_DEVICE_CONTEXT Device;
 } DISKFLT_SPOOF_PLAN, *PDISKFLT_SPOOF_PLAN;
 
+// Строит синтетику из настоящей строки и фиксирует на устройстве все три
+// величины: настоящую строку, соль и результат. Настоящая сохраняется до
+// результата, поэтому перестройка с новой солью выводится из неё, а не из
+// предыдущей синтетики: hash(hash(real)) не появляется.
+static BOOLEAN DiskFltStoreSerial(
+    _In_ PDISKFLT_DEVICE_CONTEXT Context,
+    _In_reads_(ObservedLength) const UCHAR *Observed,
+    _In_ ULONG ObservedLength,
+    _In_ ULONG Seed)
+{
+    UCHAR serial[DISKFLT_IDENTITY_SERIAL_MAX];
+    ULONG length = 0;
+
+    if (Context == NULL || Observed == NULL || ObservedLength == 0) {
+        return FALSE;
+    }
+    if (!DiskFltIdentityBuildSerial(Context->DeviceKey, Seed,
+                                    Observed, ObservedLength,
+                                    serial, &length)) {
+        return FALSE;
+    }
+
+    if (ObservedLength > DISKFLT_IDENTITY_SERIAL_MAX) {
+        ObservedLength = DISKFLT_IDENTITY_SERIAL_MAX;
+    }
+    RtlCopyMemory(Context->RealSerial, Observed, ObservedLength);
+    Context->RealLength = ObservedLength;
+    RtlCopyMemory(Context->Serial, serial, length);
+    Context->SerialSeed = Seed;
+    InterlockedExchange(&Context->SerialLength, (LONG)length);
+    return TRUE;
+}
+
 // Возвращает NULL, если профиль выключен (запрос идёт ровно как раньше) или
 // если план не удалось выделить: подмена - необязательная часть, запрос важнее.
 static PDISKFLT_SPOOF_PLAN DiskFltPrepareSpoofPlan(
@@ -216,11 +254,18 @@ static PDISKFLT_SPOOF_PLAN DiskFltPrepareSpoofPlan(
     plan->Seed = profile.Seed;
     plan->Device = Context;
 
-    // Новая соль - новое значение: старое построение с другой солью больше не
-    // годится, оно будет перестроено лениво от первой увиденной строки.
+    // Новая соль - новое значение. Перестраивается сразу от настоящей строки,
+    // если она уже известна; иначе значение будет построено лениво от первой
+    // увиденной. Из прежней синтетики ничего не выводится.
     if (Context->SerialLength != 0 && Context->SerialSeed != profile.Seed) {
-        InterlockedExchange(&Context->SerialLength, 0);
-        Context->SerialSeed = profile.Seed;
+        if (Context->RealLength == 0 ||
+            !DiskFltStoreSerial(Context, Context->RealSerial,
+                                Context->RealLength, profile.Seed)) {
+            InterlockedExchange(&Context->SerialLength, 0);
+            Context->SerialSeed = profile.Seed;
+            DbgPrint(DISKFLT_TAG "serial: соль сменилась, настоящей строки "
+                     "нет - значение построится лениво\n");
+        }
     }
 
     plan->SerialLength = (ULONG)InterlockedCompareExchange(&Context->SerialLength, 0, 0);
@@ -254,21 +299,32 @@ static BOOLEAN DiskFltEnsureSerial(
     if (Observed == NULL || ObservedLength == 0) {
         return FALSE;
     }
-    if (!DiskFltIdentityBuildSerial(Plan->DeviceKey, Plan->Seed,
-                                    Observed, ObservedLength,
-                                    serial, &length)) {
-        return FALSE;
-    }
-
-    RtlCopyMemory(Plan->Serial, serial, length);
-    Plan->SerialLength = length;
     if (Plan->Device != NULL) {
-        RtlCopyMemory(Plan->Device->Serial, serial, length);
-        Plan->Device->SerialSeed = Plan->Seed;
-        InterlockedExchange(&Plan->Device->SerialLength, (LONG)length);
+        // Настоящая строка сохраняется вместе с результатом: без неё
+        // перестройка с новой солью была бы невозможна.
+        if (!DiskFltStoreSerial(Plan->Device, Observed, ObservedLength,
+                                Plan->Seed)) {
+            return FALSE;
+        }
+        Plan->SerialLength =
+            (ULONG)InterlockedCompareExchange(&Plan->Device->SerialLength, 0, 0);
+        if (Plan->SerialLength == 0 ||
+            Plan->SerialLength > DISKFLT_IDENTITY_SERIAL_MAX) {
+            Plan->SerialLength = 0;
+            return FALSE;
+        }
+        RtlCopyMemory(Plan->Serial, Plan->Device->Serial, Plan->SerialLength);
+    } else {
+        if (!DiskFltIdentityBuildSerial(Plan->DeviceKey, Plan->Seed,
+                                        Observed, ObservedLength,
+                                        serial, &length)) {
+            return FALSE;
+        }
+        RtlCopyMemory(Plan->Serial, serial, length);
+        Plan->SerialLength = length;
     }
     DbgPrint(DISKFLT_TAG "serial: построен лениво от наблюдаемой строки, "
-             "длина %lu; значение зафиксировано\n", length);
+             "длина %lu; значение зафиксировано\n", Plan->SerialLength);
     return TRUE;
 }
 
@@ -1386,16 +1442,13 @@ static VOID DiskFltLoadDeviceSerial(
     DISKFLT_PROFILE profile;
     ULONG serialOffset;
     ULONG available;
-    ULONG length = 0;
-    UCHAR serial[DISKFLT_IDENTITY_SERIAL_MAX];
     NTSTATUS status;
 
     DiskFltIdentitySnapshot(&profile);
-    if ((profile.Flags & DISKFLT_PROFILE_FLAG_ACTIVE) == 0) {
-        // Профиль выключен: строить нечего. Включат позже - значение
-        // построится лениво, один раз.
-        return;
-    }
+    // Профиль может быть выключен: значение всё равно строится сразу.
+    // Иначе первый же случайный запрос после profile on задал бы длину и
+    // алфавит, и результат зависел бы от порядка. Один IOCTL на диск при
+    // старте почти ничего не стоит.
     if (Context->Device == NULL) {
         return;
     }
@@ -1440,18 +1493,14 @@ static VOID DiskFltLoadDeviceSerial(
     }
     available = descriptor->Size - serialOffset;
 
-    if (!DiskFltIdentityBuildSerial(Context->DeviceKey, profile.Seed,
-                                    buffer + serialOffset, available,
-                                    serial, &length)) {
+    if (!DiskFltStoreSerial(Context, buffer + serialOffset, available,
+                            profile.Seed)) {
         DbgPrint(DISKFLT_TAG "serial: строка при старте не распознана, "
                  "построится лениво\n");
         return;
     }
-
-    RtlCopyMemory(Context->Serial, serial, length);
-    Context->SerialSeed = profile.Seed;
-    InterlockedExchange(&Context->SerialLength, (LONG)length);
-    DbgPrint(DISKFLT_TAG "serial: построен при старте, длина %lu\n", length);
+    DbgPrint(DISKFLT_TAG "serial: построен при старте, длина %lu\n",
+             (ULONG)Context->SerialLength);
 }
 
 static NTSTATUS DiskFltEvtDevicePrepareHardware(
