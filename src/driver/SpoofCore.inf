@@ -14,7 +14,7 @@ Class       = Extension
 ClassGuid   = {e2f84ce7-8efa-411c-aa69-97454ca4cb57}
 Provider    = %ProviderName%
 CatalogFile = SpoofCore.cat
-DriverVer   = 12/07/2026,1.0.0.0
+DriverVer   = 12/09/2026,1.0.0.1
 PnpLockdown = 1
 ExtensionId = {7B2D4E19-5C6A-4F83-9E1B-3A8D6C2F5B07}
 
@@ -30,10 +30,18 @@ SpoofCore.sys = 1,,
 [Manufacturer]
 %ManufacturerName% = SpoofCoreModels, NTamd64
 
-; GenDisk - compatible ID дисковых устройств (его выставляют порты SCSI/ATA и
-; USBSTOR), поэтому одна models-запись накрывает весь класс дисков.
+; Этап 1: только HDD. Загрузочный SSD в стек не попадает, 0x7B на нём
+; невозможен. Точный hardware ID сверить в Диспетчере устройств
+; (Свойства диска -> Сведения -> Идентификаторы оборудования) — если ни
+; одна из строк ниже не совпала, фильтр не встанет никуда и прогон будет
+; пустым.
 [SpoofCoreModels.NTamd64]
-%DiskDriveDesc% = SpoofCore.Install, GenDisk
+%DiskDriveDesc% = SpoofCore.Install, SCSI\DiskST1000DM010-2EP102
+%DiskDriveDesc% = SpoofCore.Install, SCSI\DiskST1000DM010-2EP10
+%DiskDriveDesc% = SpoofCore.Install, SCSI\DiskSeagate_ST1000DM010-2E
+
+; Этап 2, после успешной загрузки: убрать три строки выше и вернуть эту.
+;%DiskDriveDesc% = SpoofCore.Install, GenDisk
 
 [SpoofCore.Install]
 CopyFiles = SpoofCore.CopyFiles
