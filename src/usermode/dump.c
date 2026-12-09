@@ -29,6 +29,16 @@
 // Таймаут порта: ноль не значит "по вкусу", порт передаёт его в SRB как есть.
 #define SPOOF_DUMP_TIMEOUT       30
 
+// Выходной буфер IOCTL_SCSI_PASS_THROUGH_DIRECT - это сама структура, поэтому
+// sense пишется сразу за ней, а SenseInfoOffset считается от начала структуры.
+// Смещение внутрь DataBuffer (как было раньше) заставляло порт писать sense за
+// границей выходного буфера, а читался бы хвост данных, а не sense.
+// Данные идут отдельным буфером через DataBuffer, он в выходной буфер не входит.
+typedef struct _SPOOF_DUMP_IO {
+    SCSI_PASS_THROUGH_DIRECT Sptd;
+    BYTE Sense[SPOOF_DUMP_SENSE_LENGTH];
+} SPOOF_DUMP_IO;
+
 static void SpoofDumpHex(const char *Tag, const BYTE *Data, DWORD Length)
 {
     DWORD offset;
@@ -85,49 +95,60 @@ static BOOL SpoofDumpProperty(HANDLE Device, STORAGE_PROPERTY_ID Id,
 
 // INQUIRY EVPD: CDB[0]=0x12, CDB[1]=EVPD, CDB[2]=страница. Allocation length
 // в CDB не трогаем: сколько просили, столько и разберём (лишнее устройство
-// просто не отдаст).
-static BOOL SpoofDumpVpd(HANDLE Device, BYTE Page)
+// просто не отдаст). Данные пишутся в Data, sense - в Io->Sense.
+static BOOL SpoofDumpInquiry(HANDLE Device, BYTE Page, const char *Tag,
+                             BYTE *Data, DWORD DataSize, SPOOF_DUMP_IO *Io)
 {
-    SCSI_PASS_THROUGH_DIRECT sptd;
-    BYTE buffer[SPOOF_DUMP_VPD_MAX];
     DWORD returned = 0;
-    DWORD length;
-    char tag[32];
 
-    ZeroMemory(&sptd, sizeof(sptd));
-    ZeroMemory(buffer, sizeof(buffer));
-    sptd.Length = sizeof(sptd);
-    sptd.CdbLength = 6;
-    sptd.DataIn = SCSI_IOCTL_DATA_IN;
-    sptd.SenseInfoLength = SPOOF_DUMP_SENSE_LENGTH;
-    sptd.SenseInfoOffset = (ULONG)(sizeof(buffer) - SPOOF_DUMP_SENSE_LENGTH);
-    sptd.DataTransferLength = sizeof(buffer);
-    sptd.TimeOutValue = SPOOF_DUMP_TIMEOUT;
-    sptd.DataBuffer = buffer;
-    sptd.Cdb[0] = 0x12;             // INQUIRY
-    sptd.Cdb[1] = 0x01;             // EVPD
-    sptd.Cdb[2] = Page;
-    sptd.Cdb[3] = 0;
-    sptd.Cdb[4] = (BYTE)(sizeof(buffer) - 1);
+    ZeroMemory(Io, sizeof(*Io));
+    ZeroMemory(Data, DataSize);
+    Io->Sptd.Length = (USHORT)sizeof(Io->Sptd);
+    Io->Sptd.CdbLength = 6;
+    Io->Sptd.DataIn = SCSI_IOCTL_DATA_IN;
+    Io->Sptd.SenseInfoLength = SPOOF_DUMP_SENSE_LENGTH;
+    Io->Sptd.SenseInfoOffset = (ULONG)sizeof(Io->Sptd);
+    Io->Sptd.DataTransferLength = DataSize;
+    Io->Sptd.TimeOutValue = SPOOF_DUMP_TIMEOUT;
+    Io->Sptd.DataBuffer = Data;
+    Io->Sptd.Cdb[0] = 0x12;             // INQUIRY
+    Io->Sptd.Cdb[1] = 0x01;             // EVPD
+    Io->Sptd.Cdb[2] = Page;
+    Io->Sptd.Cdb[3] = 0;
+    Io->Sptd.Cdb[4] = (BYTE)(DataSize - 1);
 
-    (void)sprintf_s(tag, sizeof(tag), "VPD 0x%02X", (unsigned)Page);
-
+    // На входе - только структура, на выходе - структура вместе с sense; обе
+    // части лежат в одном буфере, поэтому sense остаётся внутри него.
     if (!DeviceIoControl(Device, IOCTL_SCSI_PASS_THROUGH_DIRECT,
-                         &sptd, sizeof(sptd),
-                         &sptd, sizeof(sptd), &returned, NULL)) {
+                         &Io->Sptd, (DWORD)sizeof(Io->Sptd),
+                         Io, (DWORD)sizeof(*Io), &returned, NULL)) {
         LOG_WARN(L"%S: IOCTL_SCSI_PASS_THROUGH_DIRECT: ошибка %lu",
-                 tag, GetLastError());
-        LOG_WARN(L"%S: ScsiStatus=%u", tag, (unsigned)sptd.ScsiStatus);
+                 Tag, GetLastError());
+        LOG_WARN(L"%S: ScsiStatus=%u", Tag, (unsigned)Io->Sptd.ScsiStatus);
         return FALSE;
     }
 
     // Отклонённый INQUIRY и пустые данные выглядят одинаково, а это разные
     // вещи: статус и sense печатаются всегда.
-    LOG_INFO(L"%S: ScsiStatus=%u", tag, (unsigned)sptd.ScsiStatus);
-    if (sptd.ScsiStatus != 0) {
-        SpoofDumpHex("sense", buffer + (sizeof(buffer) - SPOOF_DUMP_SENSE_LENGTH),
-                     SPOOF_DUMP_SENSE_LENGTH);
+    LOG_INFO(L"%S: ScsiStatus=%u", Tag, (unsigned)Io->Sptd.ScsiStatus);
+    if (Io->Sptd.ScsiStatus != 0) {
+        SpoofDumpHex("sense", Io->Sense, SPOOF_DUMP_SENSE_LENGTH);
     }
+    return TRUE;
+}
+
+static BOOL SpoofDumpVpd(HANDLE Device, BYTE Page)
+{
+    BYTE buffer[SPOOF_DUMP_VPD_MAX];
+    SPOOF_DUMP_IO io;
+    DWORD length;
+    char tag[32];
+
+    (void)sprintf_s(tag, sizeof(tag), "VPD 0x%02X", (unsigned)Page);
+    if (!SpoofDumpInquiry(Device, Page, tag, buffer, sizeof(buffer), &io)) {
+        return FALSE;
+    }
+
     // Длину берём из заголовка страницы: DeviceIoControl возвращает размер
     // структуры, а Resid есть не во всех вариантах SCSI_PASS_THROUGH_DIRECT.
     length = DISKFLT_VPD_HEADER + (DWORD)buffer[3];
@@ -198,8 +219,7 @@ BOOL SpoofCommandDump(int Argc, wchar_t **Argv)
     for (index = 0; index < SPOOF_DUMP_DRIVES; index++) {
         HANDLE device;
         BYTE page83[SPOOF_DUMP_VPD_MAX];
-        SCSI_PASS_THROUGH_DIRECT sptd;
-        DWORD returned = 0;
+        SPOOF_DUMP_IO io;
         DWORD length;
 
         (void)swprintf_s(path, _countof(path),
@@ -207,6 +227,13 @@ BOOL SpoofCommandDump(int Argc, wchar_t **Argv)
         device = CreateFileW(path, GENERIC_READ | GENERIC_WRITE,
                              FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                              OPEN_EXISTING, 0, NULL);
+        // Для INQUIRY и дескриптора запись не нужна: если система не дала
+        // RW, дамп всё равно должен собраться на чтении.
+        if (device == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED) {
+            device = CreateFileW(path, GENERIC_READ,
+                                 FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                                 OPEN_EXISTING, 0, NULL);
+        }
         if (device == INVALID_HANDLE_VALUE) {
             DWORD error = GetLastError();
 
@@ -231,39 +258,15 @@ BOOL SpoofCommandDump(int Argc, wchar_t **Argv)
         (void)SpoofDumpVpd(device, 0x83);
 
         // Разбор 0x83 отдельным запросом: буфер первого уже напечатан.
-        ZeroMemory(&sptd, sizeof(sptd));
-        ZeroMemory(page83, sizeof(page83));
-        sptd.Length = sizeof(sptd);
-        sptd.CdbLength = 6;
-        sptd.DataIn = SCSI_IOCTL_DATA_IN;
-        sptd.SenseInfoLength = SPOOF_DUMP_SENSE_LENGTH;
-        sptd.SenseInfoOffset = (ULONG)(sizeof(page83) - SPOOF_DUMP_SENSE_LENGTH);
-        sptd.DataTransferLength = sizeof(page83);
-        sptd.TimeOutValue = SPOOF_DUMP_TIMEOUT;
-        sptd.DataBuffer = page83;
-        sptd.Cdb[0] = 0x12;
-        sptd.Cdb[1] = 0x01;
-        sptd.Cdb[2] = 0x83;
-        sptd.Cdb[4] = (BYTE)(sizeof(page83) - 1);
-        if (DeviceIoControl(device, IOCTL_SCSI_PASS_THROUGH_DIRECT,
-                            &sptd, sizeof(sptd), &sptd, sizeof(sptd),
-                            &returned, NULL)) {
-            LOG_INFO(L"0x83: ScsiStatus=%u", (unsigned)sptd.ScsiStatus);
-            if (sptd.ScsiStatus != 0) {
-                SpoofDumpHex("sense",
-                             page83 + (sizeof(page83) - SPOOF_DUMP_SENSE_LENGTH),
-                             SPOOF_DUMP_SENSE_LENGTH);
-            } else {
-                length = DISKFLT_VPD_HEADER + (DWORD)page83[3];
-                if (length > sizeof(page83)) {
-                    length = sizeof(page83);
-                }
-                SpoofDumpDesignators(page83, length);
+        // Второй запрос показывает, изменился ли ответ между двумя подряд
+        // INQUIRY - это ловит подмену, которая зависит от порядка запросов.
+        if (SpoofDumpInquiry(device, 0x83, "0x83", page83, sizeof(page83), &io) &&
+            io.Sptd.ScsiStatus == 0) {
+            length = DISKFLT_VPD_HEADER + (DWORD)page83[3];
+            if (length > sizeof(page83)) {
+                length = sizeof(page83);
             }
-        } else {
-            LOG_WARN(L"0x83: IOCTL_SCSI_PASS_THROUGH_DIRECT: ошибка %lu, "
-                     L"ScsiStatus=%u",
-                     GetLastError(), (unsigned)sptd.ScsiStatus);
+            SpoofDumpDesignators(page83, length);
         }
 
         CloseHandle(device);
