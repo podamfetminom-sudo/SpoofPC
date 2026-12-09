@@ -1440,6 +1440,7 @@ static VOID DiskFltLoadDeviceSerial(
     DISKFLT_PROFILE profile;
     ULONG serialOffset;
     ULONG available;
+    ULONG serialLength;
     NTSTATUS status;
 
     DiskFltIdentitySnapshot(&profile);
@@ -1491,9 +1492,18 @@ static VOID DiskFltLoadDeviceSerial(
                  serialOffset);
         return;
     }
+    // Не весь остаток дескриптора, а именно строка: за NUL идут VendorId и
+    // ProductId, и с длиной во весь остаток синтетика вышла бы длиннее
+    // настоящей, а пути разошлись бы в обрезке.
     available = descriptor->Size - serialOffset;
+    serialLength = DiskFltIdentitySerialLength(buffer + serialOffset, available);
+    if (serialLength == 0) {
+        DbgPrint(DISKFLT_TAG "serial: строка при старте пуста, "
+                 "построится лениво\n");
+        return;
+    }
 
-    if (!DiskFltStoreSerial(Context, buffer + serialOffset, available,
+    if (!DiskFltStoreSerial(Context, buffer + serialOffset, serialLength,
                             profile.Seed)) {
         DbgPrint(DISKFLT_TAG "serial: строка при старте не распознана, "
                  "построится лениво\n");

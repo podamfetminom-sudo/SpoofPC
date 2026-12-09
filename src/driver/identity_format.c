@@ -589,3 +589,21 @@ VOID DiskFltIdentityAtaUpdateChecksum(
     }
     Block[DISKFLT_ATA_CHECKSUM_OFFSET] = (UCHAR)(0 - sum);
 }
+
+// Строка внутри ответа кончается на первом NUL. В STORAGE_DEVICE_DESCRIPTOR
+// за серийником сразу идут VendorId и ProductId, поэтому длина «до конца
+// дескриптора» - это не длина серийника, а длина всего остатка.
+ULONG DiskFltIdentitySerialLength(
+    _In_reads_(Available) const UCHAR *Data,
+    _In_ ULONG Available)
+{
+    ULONG length = 0;
+
+    if (Data == NULL) {
+        return 0;
+    }
+    while (length < Available && Data[length] != 0) {
+        length++;
+    }
+    return length;
+}

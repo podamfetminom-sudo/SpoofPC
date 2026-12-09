@@ -58,6 +58,38 @@ static void FillBlock(UCHAR *Block, const char *Serial, UCHAR Signature)
     Block[DISKFLT_ATA_CHECKSUM_OFFSET + 1] = Signature;
 }
 
+// Ответ дескриптора: серийник, NUL, затем VendorId и ProductId. Длина «до конца
+// дескриптора» дала бы 20 вместо 8, и пути разошлись бы в обрезке.
+static void TestSerialLength(void)
+{
+    static const UCHAR descriptor[] = "W9AKLYK8\0" "ATA     ST1000DM010-2EP102\0";
+    UCHAR fromDescriptor[DISKFLT_IDENTITY_SERIAL_MAX];
+    UCHAR fromString[DISKFLT_IDENTITY_SERIAL_MAX];
+    ULONG descriptorLength = 0;
+    ULONG stringLength = 0;
+    ULONG measured;
+
+    printf("\n== длина строки в ответе ==\n");
+
+    measured = DiskFltIdentitySerialLength(descriptor,
+                                           (ULONG)sizeof(descriptor) - 1);
+    Check(measured == 8,
+          "серийник режется до первого NUL, а не до конца дескриптора");
+
+    Check(DiskFltIdentityBuildSerial(0x2222, 0, descriptor, measured,
+                                     fromDescriptor, &descriptorLength) &&
+          DiskFltIdentityBuildSerial(0x2222, 0, (const UCHAR *)"W9AKLYK8", 8,
+                                     fromString, &stringLength) &&
+          descriptorLength == 8 && stringLength == 8 &&
+          memcmp(fromDescriptor, fromString, 8) == 0,
+          "хвост дескриптора не попадает в значение");
+
+    Check(DiskFltIdentitySerialLength((const UCHAR *)"ABC", 3) == 3,
+          "без NUL длина ограничена доступным");
+    Check(DiskFltIdentitySerialLength((const UCHAR *)"A\0B", 3) == 1,
+          "NUL посреди буфера обрывает строку");
+}
+
 static void TestChecksum(void)
 {
     UCHAR block[DISKFLT_ATA_IDENTIFY_SIZE];
@@ -648,6 +680,7 @@ int main(void)
     (void)SetConsoleOutputCP(CP_UTF8);
 
     TestChecksum();
+    TestSerialLength();
     TestSerial();
     TestMachineSerials();
     TestVpdPages();

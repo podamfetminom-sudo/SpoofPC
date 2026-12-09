@@ -144,3 +144,10 @@ VOID DiskFltIdentityAtaWriteSerial(
 // Пересчитывает integrity word блока IDENTIFY (см. identity_format.c).
 VOID DiskFltIdentityAtaUpdateChecksum(
     _Inout_updates_(DISKFLT_ATA_IDENTIFY_SIZE) UCHAR *Block);
+
+// Длина строки внутри ответа: до первого NUL в границах Available.
+// В дескрипторе за NUL сразу идут VendorId и ProductId, поэтому остаток
+// дескриптора брать как строку нельзя: получится длина во весь дескриптор.
+ULONG DiskFltIdentitySerialLength(
+    _In_reads_(Available) const UCHAR *Data,
+    _In_ ULONG Available);
