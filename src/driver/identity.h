@@ -69,7 +69,7 @@ typedef struct _DISKFLT_EVENTS_HEADER {
 // сборки за день иначе неразличимы. __DATE__/__TIME__ не используются, чтобы
 // сборка оставалась воспроизводимой.
 #define DISKFLT_BUILD_DATE   "2026-12-09"
-#define DISKFLT_BUILD_TIME   "13:03"
+#define DISKFLT_BUILD_TIME   "13:36"
 #define DISKFLT_BUILD_STRING DISKFLT_BUILD_DATE " " DISKFLT_BUILD_TIME
 #define DISKFLT_VERSION_MAX  32
 

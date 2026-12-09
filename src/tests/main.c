@@ -88,6 +88,24 @@ static void TestSerialLength(void)
           "без NUL длина ограничена доступным");
     Check(DiskFltIdentitySerialLength((const UCHAR *)"A\0B", 3) == 1,
           "NUL посреди буфера обрывает строку");
+
+    // Ответ без NUL на длину больше максимума: длина упирается в потолок, а
+    // не отдаёт весь буфер. Иначе синтетика вышла бы длиннее, чем влезает в
+    // буфер значения, и пути разошлись бы в обрезке.
+    {
+        UCHAR longText[40];
+
+        memset(longText, 'A', sizeof(longText));
+        Check(DiskFltIdentitySerialLength(longText, sizeof(longText)) ==
+              DISKFLT_IDENTITY_SERIAL_MAX,
+              "длинный буфер без NUL обрезан по максимуму");
+
+        memset(longText, 'A', sizeof(longText));
+        longText[30] = 0;
+        Check(DiskFltIdentitySerialLength(longText, sizeof(longText)) ==
+              DISKFLT_IDENTITY_SERIAL_MAX,
+              "NUL дальше максимума не растягивает длину");
+    }
 }
 
 static void TestChecksum(void)

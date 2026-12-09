@@ -593,6 +593,9 @@ VOID DiskFltIdentityAtaUpdateChecksum(
 // Строка внутри ответа кончается на первом NUL. В STORAGE_DEVICE_DESCRIPTOR
 // за серийником сразу идут VendorId и ProductId, поэтому длина «до конца
 // дескриптора» - это не длина серийника, а длина всего остатка.
+// Сверху длина ограничена DISKFLT_IDENTITY_SERIAL_MAX: ответ без NUL не
+// должен вернуть длину больше той, на которую рассчитаны буферы значений,
+// иначе вызывающий обрежет строку иначе, чем ATA-путь.
 ULONG DiskFltIdentitySerialLength(
     _In_reads_(Available) const UCHAR *Data,
     _In_ ULONG Available)
@@ -602,7 +605,8 @@ ULONG DiskFltIdentitySerialLength(
     if (Data == NULL) {
         return 0;
     }
-    while (length < Available && Data[length] != 0) {
+    while (length < Available && Data[length] != 0 &&
+           length < DISKFLT_IDENTITY_SERIAL_MAX) {
         length++;
     }
     return length;

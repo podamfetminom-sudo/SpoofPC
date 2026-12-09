@@ -296,6 +296,11 @@ msbuild build/SpoofPC.sln /p:Configuration=Release /p:Platform=x64
 Результат — `build/bin/x64/Release/SpoofCore.sys`. Конфигурация: KMDF 1.33,
 x64 Release, `/GS-`, `/guard:cf`, `/W4`.
 
+Концы строк задаёт `.gitattributes`: `*.c` и `*.h` хранятся и выгружаются с LF.
+Одиночный `\r` (старый Mac-формат) давал `warning C4335`, а с `/WX` — `error
+C2220`. Файлы, которые были в CRLF, нормализованы; директивы (`#pragma`,
+`__declspec`) это не затронуло.
+
 ### Проверки
 
 В solution есть проект `SpoofCoreTests`: он собирает тот же
@@ -384,6 +389,100 @@ pnputil /delete-driver oemNN.inf /uninstall /force
 
 `sc stop` для PnP-фильтра обычно возвращает 1051/1052: драйвер выгружается
 вместе со стеком устройства, а не по команде SCM.
+
+## Протокол прогона на живой машине
+
+Один прогон — от проверок до установки, шагов и сверки. Каждый пункт закрывает
+конкретный отказ, поэтому порядок важен. Всё, кроме сверки, — от администратора.
+
+### До установки
+
+1. **Secure Boot.** `Confirm-SecureBootUEFI`. Если `True`, выключить Secure Boot
+   в BIOS: иначе `testsigning` не даст загрузить драйвер.
+2. **Флешка WinRE.** `reagentc /info`. Если WinRE выключен, включить
+   (`reagentc /enable`). Без этого откат при незагружаемой системе делается
+   только установочной флешкой.
+3. **Точка восстановления.** `vssadmin list shadowstorage`. Если `C:` нет в
+   списке — `Enable-ComputerRestore -Drive C:\`, затем `Checkpoint-Computer`.
+4. **DebugView** с галочкой *Capture Kernel* и записью в файл. Без него
+   `DbgPrint` не видно, и первый прогон слепой.
+5. **Базовая линия** в `C:\spoof\`: `before.txt` (dump), `ata_before.txt`,
+   `disks_before.txt` (`Get-PhysicalDisk`), `layout_before.txt`,
+   `smartctl -i` по обоим дискам.
+6. **Состояние до.** `pnputil /enum-drivers | findstr /i spoof` — пусто;
+   `Get-PnpDevice -Class DiskDrive | Get-PnpDeviceProperty
+   -KeyName DEVPKEY_Device_UpperFilters` — фильтров нет.
+7. **Установка.** `pnputil /add-driver SpoofCore.inf /install`. Записать
+   выданный `oemNN.inf`. Перезагрузка.
+
+### Шаги прогона
+
+Всё пишется в `C:\spoof\`.
+
+1. **Сразу после загрузки, до `profile on`:**
+
+   ```
+   SpoofPC.exe status
+   SpoofPC.exe events
+   SpoofPC.exe dump  > C:\spoof\off1.txt
+   SpoofPC.exe ata   > C:\spoof\ata_off1.txt
+   ```
+
+   В логе DebugView не должно быть «построится лениво». Если строка есть —
+   префетч не сработал: зафиксировать и идти дальше, это дефект к разбору, а
+   не повод останавливаться.
+2. **Профиль включён:**
+
+   ```
+   SpoofPC.exe profile on
+   SpoofPC.exe dump     > C:\spoof\on.txt
+   SpoofPC.exe ata      > C:\spoof\ata_on.txt
+   SpoofPC.exe events   > C:\spoof\events.txt
+   Get-PhysicalDisk | Out-File C:\spoof\disks_on.txt
+   ```
+
+3. **Профиль выключен:**
+
+   ```
+   SpoofPC.exe profile off
+   SpoofPC.exe dump > C:\spoof\off2.txt
+   fc /b C:\spoof\off1.txt C:\spoof\off2.txt
+   ```
+
+4. **Санитарная проверка:** `chkdsk C: /scan`. Ошибки — провал.
+5. **`status` после, `events` ещё раз** — записать в те же файлы или рядом.
+
+### Сверка (на чём остановиться)
+
+- `fc /b off1.txt off2.txt` пустой: шаг 3 побайтово равен шагу 1.
+- В `on.txt` изменились только серийники. Всё остальное (`Size`, page length,
+  `VendorId`/`ProductId`, бинарные `EUI64`/NAA, `CodeSet = Binary`) — как было.
+- `50026B` у Kingston и `W` у Seagate на месте.
+- В `ata_on.txt` старший байт `word255` совпадает с `ata_off1.txt`, а младший
+  даёт `(сумма 0..509 + byte510) mod 256 = 0`. Расхождение старшего байта —
+  стоп, даже если `fc` чист.
+- `chkdsk` ошибок не нашёл.
+- `ScsiStatus` ноль; ненулевой статус с непустым sense — провал.
+- Прогон `fc` дал различия, в `on` изменилось что-то кроме серийников, пропал
+  `50026B`/`W`, серийники двух дисков совпали — провал.
+
+### Что прислать
+
+`before.txt`, `off1.txt`, `on.txt`, `off2.txt`, `ata_off1.txt`, `ata_on.txt`,
+`events.txt`, вывод `fc`, лог DebugView целиком, `status` до и после,
+`disks_on.txt`.
+
+### Если система не поднялась
+
+WinRE, командная строка:
+
+```
+dism /image:C:\ /get-drivers
+dism /image:C:\ /remove-driver /driver:oemNN.inf
+```
+
+Буква системного диска в WinRE часто не `C:` — проверить `diskpart`,
+`list volume` (см. раздел ниже).
 
 ## Если система не грузится
 

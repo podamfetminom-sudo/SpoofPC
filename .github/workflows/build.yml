@@ -57,13 +57,20 @@ jobs:
         shell: pwsh
         run: |
           msbuild build/SpoofPC.sln /p:Configuration=${{ env.CONFIGURATION }} /p:Platform=${{ env.PLATFORM }} /p:WindowsTargetPlatformVersion=$env:SDK_VERSION /p:WindowsSdkDir=$env:SDK_ROOT /p:ApiValidator_Enable=false /m /v:minimal 2>&1 | Tee-Object -FilePath build.log
-          if ($LASTEXITCODE -ne 0) {
-            # Логи прогона читаются только с правами администратора репозитория,
-            # поэтому строки ошибок выводятся аннотациями: они видны всем.
-            Select-String -Path build.log -Pattern 'error','warning C' |
-              ForEach-Object { Write-Host "::error::$($_.Line.Trim())" }
-            exit 1
-          }
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      # Логи прогона читаются только с правами администратора репозитория,
+      # поэтому строки ошибок и предупреждений выводятся аннотациями: они видны
+      # всем. Шаг идёт всегда, в том числе после отмены: иначе разбор упавшей
+      # сборки снова упирался бы в закрытый лог. Отсутствие шаблона и ненулевой
+      # код grep не должны валить job - отсюда `|| true`.
+      - name: Print build errors
+        if: always()
+        shell: pwsh
+        run: |
+          if (-not (Test-Path build.log)) { exit 0 }
+          Select-String -Path build.log -Pattern 'error','warning C' |
+            ForEach-Object { Write-Host "::error::$($_.Line.Trim())" } || true
 
       # Тесты собираются тем же msbuild и тем же /W4, что и драйвер, поэтому
       # здесь проверяется настоящий identity_format.c с типами WDK.
