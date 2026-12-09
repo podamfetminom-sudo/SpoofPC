@@ -56,8 +56,8 @@ typedef struct _DISKFLT_DEVICE_CONTEXT {
     LONG AtaPassThroughCount;
     LONG OtherDeviceControlCount;
 
-    // Готовый синтетический серийник. Строится один раз: в PrepareHardware по
-    // ответу StorageDeviceProperty, а если тот недоступен - лениво от первой
+    // Готовый синтетический серийник. Строится один раз: в D0Entry по ответу
+    // StorageDeviceProperty, а если тот недоступен - лениво от первой
     // увиденной строки. Все пути (дескриптор, ATA, VPD 0x80 и 0x83) только
     // применяют его, поэтому результат не зависит от порядка запросов.
     // Длина публикуется через InterlockedExchange: читатель видит либо 0,
@@ -279,7 +279,7 @@ static PDISKFLT_SPOOF_PLAN DiskFltPrepareSpoofPlan(
 }
 
 // Готовое значение для ответа: если в контексте его ещё нет (профиль включён
-// после загрузки, запрос в PrepareHardware не удался), оно строится один раз
+// после загрузки, запрос в D0Entry не удался), оно строится один раз
 // здесь и сразу фиксируется на устройстве. Дальше значение неизменно, сколько
 // бы разных строк ни увидели разные пути.
 static BOOLEAN DiskFltEnsureSerial(
@@ -1419,16 +1419,14 @@ static ULONG DiskFltHashInstanceId(
     return key;
 }
 
-// EvtDevicePrepareHardware - первое место, где устройство уже в стеке и можно
-// спросить свойства PnP (PASSIVE_LEVEL). Запросов вниз здесь нет: instance id
-// отдаёт PnP-менеджер, а не диск, поэтому ни таймаута, ни зависимости от
-// нижнего стека на загрузке не появляется.
-// Один синхронный запрос вниз при старте устройства: серийник из
-// StorageDeviceProperty. Нужен, чтобы все четыре пути (дескриптор, ATA,
-// VPD 0x80 и 0x83) применяли одно готовое значение и ни один не зависел от
-// порядка запросов. PrepareHardware идёт снизу вверх, к этому моменту диск
-// уже принимает запросы; таймаут короткий - неудача не мешает старту, тогда
-// значение построится лениво от первой увиденной строки и зафиксируется.
+// Один синхронный запрос вниз: серийник из StorageDeviceProperty. Нужен, чтобы
+// все четыре пути (дескриптор, ATA, VPD 0x80 и 0x83) применяли одно готовое
+// значение и ни один не зависел от порядка запросов.
+// Вызывается из EvtDeviceD0Entry, а не из PrepareHardware: PrepareHardware
+// идёт раньше IRP_MN_START_DEVICE нижнего FDO, стек ещё не принимает запросы,
+// и запрос вниз там возвращает STATUS_INVALID_DEVICE_STATE или таймаут.
+// Таймаут короткий: неудача не мешает старту, тогда значение построится
+// лениво от первой увиденной строки и зафиксируется.
 static VOID DiskFltLoadDeviceSerial(
     _In_ PDISKFLT_DEVICE_CONTEXT Context)
 {
@@ -1461,7 +1459,9 @@ static VOID DiskFltLoadDeviceSerial(
     WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&input, &query, sizeof(query));
     WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&output, buffer, sizeof(buffer));
     WDF_REQUEST_SEND_OPTIONS_INIT(&options, WDF_REQUEST_SEND_OPTION_TIMEOUT);
-    options.Timeout = WDF_REL_TIMEOUT_IN_MS(5000);
+    // Секунда, а не пять: вызов идёт на пути загрузки устройства, и неудача
+    // всё равно не блокирует старт.
+    options.Timeout = WDF_REL_TIMEOUT_IN_MS(1000);
 
     status = WdfIoTargetSendIoctlSynchronously(WdfDeviceGetIoTarget(Context->Device),
                                                WDF_NO_HANDLE,
@@ -1544,7 +1544,6 @@ static NTSTATUS DiskFltEvtDevicePrepareHardware(
             DbgPrint(DISKFLT_TAG "device key: %wZ -> 0x%08lX\n",
                      &instance, context->DeviceKey);
             WdfObjectDelete(memory);
-            DiskFltLoadDeviceSerial(context);
             return STATUS_SUCCESS;
         }
     }
@@ -1557,7 +1556,26 @@ static NTSTATUS DiskFltEvtDevicePrepareHardware(
     if (memory != NULL) {
         WdfObjectDelete(memory);
     }
-    DiskFltLoadDeviceSerial(context);
+    return STATUS_SUCCESS;
+}
+
+// EvtDeviceD0Entry - первый момент, когда стек диска уже поднят: нижний FDO
+// получил IRP_MN_START_DEVICE, и синхронный запрос вниз не упадёт с
+// STATUS_INVALID_DEVICE_STATE. IRQL здесь PASSIVE_LEVEL.
+// Запрос best-effort: неудача не мешает старту, значение построится лениво.
+static NTSTATUS DiskFltEvtDeviceD0Entry(
+    _In_ WDFDEVICE Device,
+    _In_ WDF_POWER_DEVICE_STATE PreviousState)
+{
+    PDISKFLT_DEVICE_CONTEXT context = DiskFltGetDeviceContext(Device);
+
+    UNREFERENCED_PARAMETER(PreviousState);
+
+    // Уже построенное значение не трогаем: D0Entry приходит на каждый возврат
+    // из сна, а запрос вниз там не нужен ни разу после первого.
+    if (InterlockedCompareExchange(&context->SerialLength, 0, 0) == 0) {
+        DiskFltLoadDeviceSerial(context);
+    }
     return STATUS_SUCCESS;
 }
 
@@ -1579,6 +1597,7 @@ NTSTATUS DiskFltEvtDeviceAdd(
 
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pnpCallbacks);
     pnpCallbacks.EvtDevicePrepareHardware = DiskFltEvtDevicePrepareHardware;
+    pnpCallbacks.EvtDeviceD0Entry = DiskFltEvtDeviceD0Entry;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnpCallbacks);
 
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, DISKFLT_DEVICE_CONTEXT);
