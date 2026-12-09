@@ -395,25 +395,39 @@ pnputil /delete-driver oemNN.inf /uninstall /force
 Один прогон — от проверок до установки, шагов и сверки. Каждый пункт закрывает
 конкретный отказ, поэтому порядок важен. Всё, кроме сверки, — от администратора.
 
+Все команды прогона — `dump`, `ata`, `events`, `profile` — из одного окна
+PowerShell, запущенного от администратора. Дамп, снятый без прав, отличается от
+остальных не содержимым, а строкой «отказано в доступе», и `fc` упадёт на ровном
+месте.
+
 ### До установки
 
-1. **Secure Boot.** `Confirm-SecureBootUEFI`. Если `True`, выключить Secure Boot
+1. **BitLocker.** `manage-bde -status C:`. Если защита включена —
+   `manage-bde -protectors -get C:` и сохранить числовой ключ вне машины.
+   Выключение Secure Boot меняет PCR в TPM: на шифрованном томе загрузка
+   попросит ключ восстановления, и без него система встанет на экране
+   восстановления.
+2. **Secure Boot.** `Confirm-SecureBootUEFI`. Если `True`, выключить Secure Boot
    в BIOS: иначе `testsigning` не даст загрузить драйвер.
-2. **Флешка WinRE.** `reagentc /info`. Если WinRE выключен, включить
+3. **Флешка WinRE.** `reagentc /info`. Если WinRE выключен, включить
    (`reagentc /enable`). Без этого откат при незагружаемой системе делается
    только установочной флешкой.
-3. **Точка восстановления.** `vssadmin list shadowstorage`. Если `C:` нет в
+4. **Точка восстановления.** `vssadmin list shadowstorage`. Если `C:` нет в
    списке — `Enable-ComputerRestore -Drive C:\`, затем `Checkpoint-Computer`.
-4. **DebugView** с галочкой *Capture Kernel* и записью в файл. Без него
+5. **DebugView** с галочкой *Capture Kernel* и записью в файл. Без него
    `DbgPrint` не видно, и первый прогон слепой.
-5. **Базовая линия** в `C:\spoof\`: `before.txt` (dump), `ata_before.txt`,
+6. **Базовая линия** в `C:\spoof\`: `before.txt` (dump), `ata_before.txt`,
    `disks_before.txt` (`Get-PhysicalDisk`), `layout_before.txt`,
    `smartctl -i` по обоим дискам.
-6. **Состояние до.** `pnputil /enum-drivers | findstr /i spoof` — пусто;
+7. **Состояние до.** `pnputil /enum-drivers | findstr /i spoof` — пусто;
    `Get-PnpDevice -Class DiskDrive | Get-PnpDeviceProperty
    -KeyName DEVPKEY_Device_UpperFilters` — фильтров нет.
-7. **Установка.** `pnputil /add-driver SpoofCore.inf /install`. Записать
-   выданный `oemNN.inf`. Перезагрузка.
+8. **Установка.** `pnputil /add-driver SpoofCore.inf /install`. Записать
+   выданный `oemNN.inf`. Хэш установленного файла сохранить рядом с дампами:
+   `Get-FileHash C:\Windows\System32\drivers\SpoofCore.sys -Algorithm SHA256`,
+   сверить с хэшем файла из релизного архива. Перезагрузить — именно
+   *Перезагрузить*, не *Завершение работы*: с включённым Fast Startup
+   выключение уходит в гибернацию и не переинициализирует стек устройств.
 
 ### Шаги прогона
 
@@ -423,10 +437,15 @@ pnputil /delete-driver oemNN.inf /uninstall /force
 
    ```
    SpoofPC.exe status
+   Get-FileHash C:\Windows\System32\drivers\SpoofCore.sys -Algorithm SHA256
    SpoofPC.exe events
    SpoofPC.exe dump  > C:\spoof\off1.txt
    SpoofPC.exe ata   > C:\spoof\ata_off1.txt
+   fc /b C:\spoof\before.txt C:\spoof\off1.txt
    ```
+
+   Сначала `status` и хэш установленного `.sys`, сверка с артефактом — только
+   потом дампы. Иначе неизвестно, чей код дампится.
 
    В логе DebugView не должно быть «построится лениво». Если строка есть —
    префетч не сработал: зафиксировать и идти дальше, это дефект к разбору, а
@@ -454,6 +473,10 @@ pnputil /delete-driver oemNN.inf /uninstall /force
 
 ### Сверка (на чём остановиться)
 
+- `fc /b before.txt off1.txt` пустой: при выключенном профиле фильтр
+  прозрачен побайтово. `fc /b off1.txt off2.txt` этого не ловит: оба файла
+  сняты с выключенным профилем, и фильтр, который пишет всегда, даст пустой
+  `fc` на обоих и пройдёт проверку.
 - `fc /b off1.txt off2.txt` пустой: шаг 3 побайтово равен шагу 1.
 - В `on.txt` изменились только серийники. Всё остальное (`Size`, page length,
   `VendorId`/`ProductId`, бинарные `EUI64`/NAA, `CodeSet = Binary`) — как было.
@@ -463,8 +486,9 @@ pnputil /delete-driver oemNN.inf /uninstall /force
   стоп, даже если `fc` чист.
 - `chkdsk` ошибок не нашёл.
 - `ScsiStatus` ноль; ненулевой статус с непустым sense — провал.
-- Прогон `fc` дал различия, в `on` изменилось что-то кроме серийников, пропал
-  `50026B`/`W`, серийники двух дисков совпали — провал.
+- Прогон `fc` дал различия (в том числе `before.txt` против `off1.txt`), в `on`
+  изменилось что-то кроме серийников, пропал `50026B`/`W`, серийники двух
+  дисков совпали — провал.
 
 ### Что прислать
 
@@ -483,6 +507,9 @@ dism /image:C:\ /remove-driver /driver:oemNN.inf
 
 Буква системного диска в WinRE часто не `C:` — проверить `diskpart`,
 `list volume` (см. раздел ниже).
+
+Безопасный режим для отката фильтра не рассчитывать: он поднимает не всё, и
+«в безопасном режиме грузится» не значит, что обычная загрузка цела.
 
 ## Если система не грузится
 
