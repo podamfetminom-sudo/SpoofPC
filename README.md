@@ -425,11 +425,31 @@ PowerShell, запущенного от администратора. Дамп, 
    `Get-PnpDevice -Class DiskDrive | Get-PnpDeviceProperty
    -KeyName DEVPKEY_Device_UpperFilters` — фильтров нет.
 8. **Установка.** `pnputil /add-driver SpoofCore.inf /install`. Записать
-   выданный `oemNN.inf`. Хэш установленного файла сохранить рядом с дампами:
+   выданный `oemNN.inf` на бумагу — он нужен для отката, если система не
+   поднимется. Хэш установленного файла сохранить рядом с дампами:
    `Get-FileHash C:\Windows\System32\drivers\SpoofCore.sys -Algorithm SHA256`,
-   сверить с хэшем файла из релизного архива. Перезагрузить — именно
-   *Перезагрузить*, не *Завершение работы*: с включённым Fast Startup
-   выключение уходит в гибернацию и не переинициализирует стек устройств.
+   сверить с хэшем файла из релизного архива. Хэш не совпал — стоп, не
+   перезагружаясь: в системе не тот бинарник, и дампить после загрузки будет
+   нечего.
+9. **Гейт перед перезагрузкой.** Только после шага 8 и всё от администратора:
+
+   ```
+   sc query SpoofCore
+   Get-PnpDevice -Class DiskDrive | Get-PnpDeviceProperty `
+       -KeyName DEVPKEY_Device_UpperFilters
+   Get-AuthenticodeSignature C:\Windows\System32\drivers\SpoofCore.sys | \
+       Format-List Status
+   ```
+
+   Ожидаемое: сервис `RUNNING`, `SpoofCore` в фильтрах **обоих** дисков,
+   статус `Valid`. Пустой `UpperFilters` или нет сервиса — перезагрузка ничего
+   не изменит, будет «загрузились без фильтра»: `SpoofPC.exe uninstall`, отчёт,
+   разбор. `UnknownError` при сертификате в хранилище — цепочка не собралась,
+   тоже стоп.
+
+   Затем перезагрузить — именно *Перезагрузить*, не *Завершение работы*: с
+   включённым Fast Startup выключение уходит в гибернацию и не
+   переинициализирует стек устройств.
 
 ### Шаги прогона
 
@@ -440,6 +460,8 @@ PowerShell, запущенного от администратора. Дамп, 
    ```
    SpoofPC.exe status
    Get-FileHash C:\Windows\System32\drivers\SpoofCore.sys -Algorithm SHA256
+   Get-PnpDevice -Class DiskDrive | Get-PnpDeviceProperty `
+       -KeyName DEVPKEY_Device_UpperFilters
    SpoofPC.exe events
    SpoofPC.exe dump  > C:\spoof\off1.txt
    SpoofPC.exe ata   > C:\spoof\ata_off1.txt
@@ -507,8 +529,9 @@ PowerShell, запущенного от администратора. Дамп, 
 ### Что прислать
 
 `before.txt`, `off1.txt`, `on.txt`, `off2.txt`, `ata_off1.txt`, `ata_on.txt`,
-`events.txt`, вывод `fc`, лог DebugView целиком, `status` до и после,
-`disks_on.txt`.
+`events.txt`, вывод `fc` (оба), лог DebugView целиком, `status` до и после,
+`disks_on.txt`, вывод гейта (`sc query`, `UpperFilters` до и после загрузки,
+`Get-AuthenticodeSignature`) и хэш установленного `.sys`.
 
 ### Если система не поднялась
 
