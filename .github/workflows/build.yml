@@ -60,7 +60,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             # Логи прогона читаются только с правами администратора репозитория,
             # поэтому строки ошибок выводятся аннотациями: они видны всем.
-            Select-String -Path build.log -Pattern 'error' -SimpleMatch |
+            Select-String -Path build.log -Pattern 'error','warning C' |
               ForEach-Object { Write-Host "::error::$($_.Line.Trim())" }
             exit 1
           }
