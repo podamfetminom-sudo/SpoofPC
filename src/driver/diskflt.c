@@ -272,6 +272,35 @@ static BOOLEAN DiskFltEnsureSerial(
     return TRUE;
 }
 
+// Код IOCTL, с которым запрос пришёл: completion-рутина его не получает, а в
+// журнале событий без него не понять, какой путь читал диск.
+static ULONG DiskFltRequestIoControl(
+    _In_ WDFREQUEST Request)
+{
+    WDF_REQUEST_PARAMETERS parameters;
+
+    WDF_REQUEST_PARAMETERS_INIT(&parameters);
+    WdfRequestGetParameters(Request, &parameters);
+    if (parameters.Type != WdfRequestTypeDeviceControl) {
+        return 0;
+    }
+    return parameters.Parameters.DeviceIoControl.IoControlCode;
+}
+
+// Длина ASCII-строки без учёта завершающего нуля; буфер не обязан быть
+// строкой - тогда вернётся Max.
+static ULONG DiskFltAsciiLength(
+    _In_reads_(Max) const UCHAR *Text,
+    _In_ ULONG Max)
+{
+    ULONG length = 0;
+
+    while (length < Max && Text[length] != 0) {
+        length++;
+    }
+    return length;
+}
+
 // Подменяет серийник в STORAGE_DEVICE_DESCRIPTOR, лежащем по адресу Buffer.
 // Место под строку уже занято настоящим серийником, поэтому синтетический
 // берётся той же длины: ничего не сдвигается, а Size ответа остаётся верным.

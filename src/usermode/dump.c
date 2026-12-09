@@ -99,7 +99,6 @@ static BOOL SpoofDumpVpd(HANDLE Device, BYTE Page)
     sptd.SenseInfoLength = 0;
     sptd.SenseInfoOffset = 0;
     sptd.DataTransferLength = sizeof(buffer);
-    sptd.TimeoutValue = 30;
     sptd.DataBuffer = buffer;
     sptd.Cdb[0] = 0x12;             // INQUIRY
     sptd.Cdb[1] = 0x01;             // EVPD
@@ -223,8 +222,7 @@ BOOL SpoofCommandDump(int Argc, wchar_t **Argv)
         sptd.SenseInfoLength = 0;
         sptd.SenseInfoOffset = 0;
         sptd.DataTransferLength = sizeof(page83);
-        sptd.TimeoutValue = 30;
-        sptd.DataBuffer = page83;
+            sptd.DataBuffer = page83;
         sptd.Cdb[0] = 0x12;
         sptd.Cdb[1] = 0x01;
         sptd.Cdb[2] = 0x83;
